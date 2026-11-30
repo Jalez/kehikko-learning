@@ -177,6 +177,8 @@ export interface ProposalAnswer {
   reason?: string
   final?: string
   hunks?: number[]
+  /** The version of the proposal on screen (`proposalRevision`): the answer is refused when it was revised since. */
+  seen?: string
 }
 
 /** How many proposed changes are open on an epic's questions: a number, and no word of the file. */

@@ -500,7 +500,7 @@ export function App() {
   const [proposalSaid, setProposalSaid] = useState<Record<string, string>>({})
   const [deciding, setDeciding] = useState<string | null>(null)
   const walk = useProposalWalk(proposed ?? [])
-  const onProposal = async (id: string, decision: { decision: 'accept' | 'decline'; reason?: string; final?: string; hunks?: number[] }) => {
+  const onProposal = async (id: string, decision: { decision: 'accept' | 'decline'; reason?: string; final?: string; hunks?: number[]; seen?: string }) => {
     if (!projectPath || !epic) return
     setDeciding(id)
     try {
@@ -815,7 +815,7 @@ export function App() {
               busy={deciding === one.id}
               said={proposalSaid[one.id] ?? null}
               onAccept={(take) => void onProposal(one.id, { decision: 'accept', ...take })}
-              onDecline={(reason) => void onProposal(one.id, { decision: 'decline', reason })}
+              onDecline={(reason, seen) => void onProposal(one.id, { decision: 'decline', reason, seen })}
             />
           ))}
         </section>
