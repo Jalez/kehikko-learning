@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { answerAt, setTreeAsker, treeAt } from '../doors.ts'
+import { SITE } from '../proposals.ts'
 import { change, epicsOf, forEpic, questionStates, quizHistory, readQuiz, score, scoreShown, shownEpic, standings, undoQuiz, withKeyUnder, writeQuiz, type Op, type TreeAt } from '../quiz/questions.ts'
 
 /**
@@ -230,5 +231,20 @@ describe('the doors on the tree', () => {
     const added = answerAt('POST', '/mcp', new URLSearchParams(), { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'add_quiz', arguments: { project: P, space: ['billing'], question: 'Billing one', options: ['a', 'b'], answer: 1, path: 'chapters/bridge.tex', quote: 'the only half a host reads' } } }, null, TREE)
     expect((added?.body as { result: { isError?: boolean } }).result.isError).toBeUndefined()
     expect(readFileSync(ours(['billing'], 'questions.md'), 'utf8')).toContain('Billing one')
+  })
+})
+
+describe('the proposals book on the tree (protocol 2.144.0)', () => {
+  test("moved with the rest to Root's folder, and the protocol's keeper reads it there, never the flat one again", () => {
+    const flat = join(P, '.kehikot', 'learning', 'proposals')
+    mkdirSync(flat, { recursive: true })
+    const book = { proposals: [{ id: 'p-1' }] }
+    writeFileSync(join(flat, 'all.json'), JSON.stringify(book))
+    moveProjectToTree()
+    readQuiz(P, 'auth', TREE)
+    expect(JSON.parse(readFileSync(ours([], 'proposals/all.json'), 'utf8'))).toEqual(book)
+    expect(SITE.keeper.read(P).odd).toHaveLength(1)
+    rmSync(join(flat, 'all.json'))
+    expect(SITE.keeper.read(P).odd).toHaveLength(1)
   })
 })
