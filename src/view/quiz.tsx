@@ -380,6 +380,13 @@ export function QuestionCard({
         state and the new one: no room for a header, and the `question` chip is
         how the reader reads it.
       */}
+      {/* On the tree of spaces a space shows its own questions and every space's under it: one from
+          below says which space it is from, as text. */}
+      {showQuestion && question.under ? (
+        <p data-question-under="" className="text-muted-foreground truncate text-[0.7rem] leading-4">
+          {question.under}
+        </p>
+      ) : null}
       {showQuestion ? (
         <p
           data-question-text={heading ? 'header' : 'whole'}

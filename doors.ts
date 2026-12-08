@@ -1,10 +1,11 @@
-import { DONE_OUTPUT_SCHEMA, PLACE_PARAM, doneAnswer, doorContext, linesOf, type DoneState } from 'kehikot-module-protocol'
-import { DOOR_PROJECT_SAYS, establishBuild, mintTicket, refuseTicket, resolveDoorProject, streams, type Reply, type Stream } from 'kehikot-module-protocol/serve'
+import { DONE_OUTPUT_SCHEMA, PLACE_PARAM, doneAnswer, doorContext, doorSpaceOf, linesOf, spaceArgument, type DoneState } from 'kehikot-module-protocol'
+import { DOOR_PROJECT_SAYS, askHost, establishBuild, mintTicket, refuseTicket, resolveDoorProject, streams, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 
 import { ID, MANIFEST, VERSION } from './manifest.ts'
 import {
   MAX_EPIC,
   MAX_ID,
+  MAX_KEY,
   MAX_OPTION,
   MAX_OPTIONS,
   MAX_PATH,
@@ -24,10 +25,14 @@ import {
   standings,
   undoQuiz,
   withKey,
+  withKeyUnder,
   writeQuiz,
   type Keyed,
   type QuestionState,
+  type TreeAt,
 } from './quiz/questions.ts'
+import { ROOT_KEY, keyOfIds } from './quiz/key.ts'
+import { onTree, rememberTree } from './store.ts'
 import { answerProposalTool, decideProposal, decisionOf, isProposalTool, openProposals, proposalTools, settledProposals, shown } from 'kehikot-module-protocol/proposals'
 
 import { placeToken, rememberFiler } from './digest.ts'
@@ -106,6 +111,55 @@ export const BUILD = establishBuild({ version: VERSION, dir: import.meta.dirname
 const AGENT = process.env.LEARNING_AGENT ?? process.env.KEHIKOT_AGENT ?? 'an agent'
 
 /* ------------------------------------------------------------------ *
+ * The tree of spaces
+ * ------------------------------------------------------------------ */
+
+/** How the project's tree of spaces is asked for: of the host (`spaces.tree`, under `spaces:read`). The tests put a stand-in here. */
+export type TreeAsker = (project: string) => Promise<TreeAt | null>
+
+const viaHost: TreeAsker = async (project) => {
+  const asked = await askHost('spaces.tree', {}, { module: ID, project })
+  return asked.ok ? { tree: asked.data.tree, holds: asked.data.holds ?? [] } : null
+}
+
+let asker: TreeAsker = viaHost
+
+/** The tests put a stand-in here; `null` puts the host back. */
+export function setTreeAsker(next: TreeAsker | null): void {
+  asker = next ?? viaHost
+}
+
+/**
+ * The project's tree of spaces, when the host has moved the project to it; null before that, when the
+ * questions are kept per epic and no tree is needed. Asked once per request, and handed to every read
+ * and write (`quiz/questions.ts`).
+ */
+export async function treeAt(project: string | null | undefined): Promise<TreeAt | null> {
+  if (!project || !onTree(project)) return null
+  try {
+    const at = await asker(project)
+    rememberTree(project, at)
+    return at
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The key a door call is about. On the tree: the protocol's one rule for a door's space (`doorSpaceOf`:
+ * `space`, else the older `epic`), Root when neither is given. Before it: the epic, or null for none.
+ */
+function keyFrom(args: Record<string, unknown>, at: TreeAt | null): string | null {
+  if (!at) return str(args.epic, MAX_EPIC) || null
+  const space = doorSpaceOf(args, at.tree)
+  if (!space.ok) throw new Error(`${space.why} Nothing was read or written.`)
+  return keyOfIds(space.ids)
+}
+
+/** Whether a call named a space at all (`space` or `epic`). */
+const named = (args: Record<string, unknown>) => Boolean(str(args.epic, MAX_EPIC)) || (args.space !== undefined && args.space !== null && args.space !== '')
+
+/* ------------------------------------------------------------------ *
  * The agent's door
  * ------------------------------------------------------------------ */
 
@@ -116,6 +170,19 @@ const PROJECT_PROPERTY = {
       'The absolute path of the project this is about — the folder you are working in, the same one the canvas is '
       + 'standing in. Questions are kept INSIDE it, one Markdown file per epic at .kehikot/learning/<epic>.md, so this '
       + 'is not a label but the place the file is. Required unless LEARNING_PROJECT is set in this app’s environment.',
+  },
+} as const
+
+/**
+ * The space a call is about, on the tree of spaces: the protocol's `space` argument. A space's questions
+ * are its own and every space's under it, at any depth; Root's are the whole project's.
+ */
+const SPACE_PROPERTY = {
+  space: {
+    ...spaceArgument.space,
+    description:
+      `${spaceArgument.space.description} In a project Kehikot keeps as a tree of spaces, each space has its own questions file; `
+      + 'reading a space reads its own questions and every space\'s under it. add_quiz writes into exactly this space.',
   },
 } as const
 
@@ -147,7 +214,8 @@ function tools() {
         type: 'object',
         properties: {
           ...PROJECT_PROPERTY,
-          epic: { type: 'string', description: 'The epic whose paper the questions are about, as list_epics spells it.' },
+          ...SPACE_PROPERTY,
+          epic: { type: 'string', description: 'The epic whose paper the questions are about, as list_epics spells it. Before the tree of spaces; on it, `space`.' },
           reveal: {
             type: 'boolean',
             description:
@@ -171,10 +239,11 @@ function tools() {
         type: 'object',
         properties: {
           ...PROJECT_PROPERTY,
+          ...SPACE_PROPERTY,
           epic: {
             type: 'string',
             description:
-              'The epic whose paper this is about, as list_epics spells it — lower-case letters, digits and hyphens. '
+              'Before the tree of spaces (on it, give `space`): the epic whose paper this is about, as list_epics spells it — lower-case letters, digits and hyphens. '
               + 'It is the slug and not the title, and it is the name of the file.',
           },
           question: { type: 'string', description: `What the reader is asked, on one line. Up to ${MAX_QUESTION} characters.` },
@@ -218,7 +287,7 @@ function tools() {
           },
           agent: { type: 'string', description: 'Your own name, so the history a person undoes from says who wrote this.' },
         },
-        required: ['epic', 'question', 'options', 'answer', 'path', 'quote'],
+        required: ['question', 'options', 'answer', 'path', 'quote'],
       },
     },
     {
@@ -235,6 +304,7 @@ function tools() {
         properties: {
           ...PROJECT_PROPERTY,
           id: { type: 'string', description: 'The question id, as the quizzes tool prints it' },
+          ...SPACE_PROPERTY,
           epic: { type: 'string', description: 'The epic the question is about. Needed only when two epics hold the same id.' },
           question: { type: 'string', description: 'The new wording. Omit to leave it alone.' },
           options: {
@@ -263,6 +333,7 @@ function tools() {
         properties: {
           ...PROJECT_PROPERTY,
           id: { type: 'string', description: 'The question id' },
+          ...SPACE_PROPERTY,
           epic: { type: 'string', description: 'The epic the question is about. Needed only when two epics hold the same id.' },
           agent: { type: 'string', description: 'Your own name, so the history a person undoes from says who wrote this.' },
         },
@@ -285,6 +356,7 @@ function tools() {
         type: 'object',
         properties: {
           ...PROJECT_PROPERTY,
+          ...SPACE_PROPERTY,
           epic: {
             type: 'string',
             description:
@@ -390,8 +462,8 @@ function noProjectText(name: string): string {
 }
 
 /** One project, epic by epic, for an agent that did not name an epic. */
-function standingsText(project: string): string {
-  const { standings: rows, trouble, nowhere } = standings(project)
+function standingsText(project: string, at: TreeAt | null): string {
+  const { standings: rows, trouble, nowhere } = standings(project, at)
   if (nowhere) return noProjectText('quizzes')
   if (trouble) return trouble
   if (!rows.length) {
@@ -434,8 +506,8 @@ function sourceText({ source }: Keyed): string {
  * reader has already been shown it, and reading what did and did not land is
  * what this tool is for.
  */
-function epicText(project: string, epic: string, reveal: boolean): string {
-  const { questions, problems, trouble, nowhere } = withKey(project, epic)
+function epicText(project: string, epic: string, reveal: boolean, tree: TreeAt | null): string {
+  const { questions, problems, trouble, nowhere } = withKey(project, epic, tree)
   if (nowhere) return noProjectText('quizzes')
   if (trouble) return trouble
   if (!questions.length) {
@@ -444,7 +516,45 @@ function epicText(project: string, epic: string, reveal: boolean): string {
       + 'explained a passage of that paper, this is the moment.'
     )
   }
-  const lines = questions.map((one, at) => {
+  const answered = questions.filter((one) => one.attempts.length).length
+  const right = questions.filter((one) => one.attempts.at(-1)?.right).length
+  const head =
+    `${questions.length} question${questions.length === 1 ? '' : 's'} about ${epic} in ${project} — ${answered} answered, `
+    + `${right} right. They are ${fileOf(project, epic, tree)}, which a person may edit by hand.`
+  const wrong = problems.length ? `\n\nWrong with the file:\n${problems.map((problem) => `  - ${problem}`).join('\n')}` : ''
+  return `${head}\n\n${questionLines(questions, reveal).join('\n\n')}${wrong}`
+}
+
+/**
+ * A space's questions in words, on the tree of spaces: the space's own, then each space's under it,
+ * nested like the tree, each heading saying what that space and everything under it add up to (rolled
+ * up). Root's is the whole project.
+ */
+function subtreeText(project: string, key: string, reveal: boolean, tree: TreeAt | null): string {
+  const { spaces, trouble, nowhere } = withKeyUnder(project, key, tree)
+  if (nowhere) return noProjectText('quizzes')
+  if (trouble) return trouble
+  const top = spaces[0]
+  if (!top || !top.total.questions) {
+    return (
+      `No questions have been written about ${top?.name ?? key} or any space under it in ${project}. add_quiz with `
+      + 'space writes the first. If you have just explained a passage of that paper, this is the moment.'
+    )
+  }
+  const blocks = spaces.flatMap((one) => {
+    if (!one.total.questions && !one.questions.length && !one.problems.length) return []
+    const pad = '  '.repeat(one.depth)
+    const sum = `${one.total.questions} question${one.total.questions === 1 ? '' : 's'}, ${one.total.answered} answered, ${one.total.right} right`
+    const head = `${pad}${'#'.repeat(Math.min(one.depth + 2, 6))} ${one.name} (space ${one.key}) — ${sum}${one.depth || spaces.length > 1 ? ' with everything under it' : ''}. Its own questions are ${one.file}.`
+    const wrong = one.problems.length ? [`Wrong with ${one.file}:\n${one.problems.map((problem) => `  - ${problem}`).join('\n')}`] : []
+    return [head, ...questionLines(one.questions, reveal), ...wrong]
+  })
+  return blocks.join('\n\n')
+}
+
+/** Each question in words, numbered, in its file's order. */
+function questionLines(questions: Keyed[], reveal: boolean): string[] {
+  return questions.map((one, at) => {
     const { question, key, attempts } = one
     const last = attempts.at(-1)
     const shown = reveal || last !== undefined
@@ -464,13 +574,6 @@ function epicText(project: string, epic: string, reveal: boolean): string {
       ...(shown && key !== null && question.why ? [`  why: ${question.why}`] : []),
     ].join('\n')
   })
-  const answered = questions.filter((one) => one.attempts.length).length
-  const right = questions.filter((one) => one.attempts.at(-1)?.right).length
-  const head =
-    `${questions.length} question${questions.length === 1 ? '' : 's'} about ${epic} in ${project} — ${answered} answered, `
-    + `${right} right. They are ${fileOf(project, epic)}, which a person may edit by hand.`
-  const wrong = problems.length ? `\n\nWrong with the file:\n${problems.map((problem) => `  - ${problem}`).join('\n')}` : ''
-  return `${head}\n\n${lines.join('\n\n')}${wrong}`
 }
 
 /** One question's state as `quiz_state` says it: a `QuestionState`, or an id nothing has. */
@@ -481,7 +584,7 @@ type Stated = QuestionState | { id: string; epic: string | null; state: 'unknown
  * records, and the same thing as one line each whose second word is the state.
  * It reads through `questionStates`, which holds no key to give away.
  */
-function stateAnswer(project: string, args: Record<string, unknown>): { said: string; structuredContent: unknown } {
+function stateAnswer(project: string, args: Record<string, unknown>, tree: TreeAt | null): { said: string; structuredContent: unknown } {
   const given = (value: unknown) => value !== undefined && value !== null
   if (given(args.ids) && !Array.isArray(args.ids)) {
     throw new Error('quiz_state was given ids that are not an array. Give one id as id, several as an ARRAY in ids, or neither to list every question.')
@@ -492,7 +595,8 @@ function stateAnswer(project: string, args: Record<string, unknown>): { said: st
       `quiz_state was given a state that is not one of ${STATES.join(', ')}. Omit it to list every question whatever its state.`,
     )
   }
-  const epic = str(args.epic, MAX_EPIC) || null
+  /* On the tree a space is its own questions and every space's under it; none named is Root, the whole project. */
+  const epic = named(args) ? keyFrom(args, tree) : null
   const several = (args.ids as unknown[] | null | undefined) ?? []
   if (several.length > MAX_QUESTIONS) {
     throw new Error(
@@ -510,7 +614,7 @@ function stateAnswer(project: string, args: Record<string, unknown>): { said: st
   }
   const ids = [...new Set(asked)]
 
-  const { states, trouble, nowhere } = questionStates(project, epic)
+  const { states, trouble, nowhere } = questionStates(project, epic, tree)
   if (nowhere) throw new Error(noProjectText('quiz_state'))
   if (trouble) throw new Error(trouble)
 
@@ -567,11 +671,11 @@ function stateAnswer(project: string, args: Record<string, unknown>): { said: st
  * refusal sentence always comes from the store, so the page and this door
  * cannot tell somebody two different things about the same rule.
  */
-function call(name: string, args: Record<string, unknown>, project: string): string {
+function call(name: string, args: Record<string, unknown>, project: string, tree: TreeAt | null): string {
   const agent = str(args.agent, 80) || AGENT
 
   if (name === 'add_quiz') {
-    const epic = str(args.epic, MAX_EPIC)
+    const epic = named(args) ? keyFrom(args, tree) : null
     if (!epic) {
       throw new Error(
         'add_quiz needs an epic: the one whose paper this question is about, as list_epics spells it. A question '
@@ -617,9 +721,9 @@ function call(name: string, args: Record<string, unknown>, project: string): str
       path,
       quote,
       agent,
-    })
+    }, tree)
     if (!out.ok) throw new Error(out.error)
-    return `${out.said}.\n\n${epicText(project, epic, false)}`
+    return `${out.said}.\n\n${epicText(project, epic, false, tree)}`
   }
 
   const id = str(args.id, MAX_ID)
@@ -629,8 +733,11 @@ function call(name: string, args: Record<string, unknown>, project: string): str
       + 'question and it is not its position in the list — both of those move, and an id does not.',
     )
   }
-  /* An id is unique in a file, so the epic is asked for only when it has to be. */
-  const held = str(args.epic, MAX_EPIC) ? [str(args.epic, MAX_EPIC)] : epicsOf(project, id)
+  /* An id is unique in a file, so the epic is asked for only when it has to be. A space named is
+     looked in with every space under it. */
+  const within = named(args) ? keyFrom(args, tree) : null
+  const found = within === null ? epicsOf(project, id, tree) : epicsOf(project, id, tree, within)
+  const held = within !== null && !found.length ? [within] : found
   if (held.length !== 1) {
     throw new Error(
       held.length
@@ -641,7 +748,7 @@ function call(name: string, args: Record<string, unknown>, project: string): str
   const epic = held[0]!
 
   if (name === 'drop_quiz') {
-    const out = change({ op: 'drop', project, epic, id, agent })
+    const out = change({ op: 'drop', project, epic, id, agent }, tree)
     if (!out.ok) throw new Error(out.error)
     return `${out.said}.`
   }
@@ -664,9 +771,9 @@ function call(name: string, args: Record<string, unknown>, project: string): str
     ...(Array.isArray(args.options) ? { options: args.options.slice(0, MAX_OPTIONS + 1).map((option) => line(option, MAX_OPTION)) } : {}),
     ...(args.path === undefined ? {} : { path: line(args.path, MAX_PATH) }),
     ...(args.quote === undefined ? {} : { quote: str(args.quote, MAX_QUOTE) }),
-  })
+  }, tree)
   if (!out.ok) throw new Error(out.error)
-  return `${out.said}.\n\n${epicText(project, epic, false)}`
+  return `${out.said}.\n\n${epicText(project, epic, false, tree)}`
 }
 
 /* A status and a document — the protocol's `Reply`. Nothing here writes bytes; `doors()` does that. */
@@ -681,7 +788,7 @@ interface Rpc {
   params?: { name?: string; arguments?: Record<string, unknown> }
 }
 
-function mcp(rpc: Rpc, place: string | null = null): Reply {
+function mcp(rpc: Rpc, place: string | null = null, tree: TreeAt | null = null): Reply {
   const reply = (result: unknown) => ok({ jsonrpc: '2.0', id: rpc.id ?? null, result })
   const text = (s: string, isError = false) =>
     reply({ content: [{ type: 'text', text: s }], ...(isError ? { isError } : {}) })
@@ -723,12 +830,14 @@ function mcp(rpc: Rpc, place: string | null = null): Reply {
       if (!project) return text(noProjectText(name), true)
 
       if (name === 'quizzes') {
+        /* On the tree: the space named (Root when none), nested with everything under it. */
+        if (tree) return text(subtreeText(project, keyFrom(args, tree) ?? ROOT_KEY, args.reveal === true, tree))
         const epic = str(args.epic, MAX_EPIC)
-        if (!epic) return text(standingsText(project))
-        return text(epicText(project, epic, args.reveal === true))
+        if (!epic) return text(standingsText(project, tree))
+        return text(epicText(project, epic, args.reveal === true, tree))
       }
       if (name === 'quiz_state') {
-        const { said, structuredContent } = stateAnswer(project, args)
+        const { said, structuredContent } = stateAnswer(project, args, tree)
         return reply({ content: [{ type: 'text', text: said }], structuredContent })
       }
       /* Proposed changes (protocol 2.71.0): propose_change, list_proposals, read_proposal, withdraw_proposal. */
@@ -738,7 +847,7 @@ function mcp(rpc: Rpc, place: string | null = null): Reply {
         if (typeof said === 'string' && name === 'propose_change') rememberFiler(said, place)
         return text(typeof said === 'string' ? said : '')
       }
-      const said = call(name, args, project)
+      const said = call(name, args, project, tree)
       /* An editor open on this project hears of an agent's write at once. */
       poke(project)
       return text(said)
@@ -766,6 +875,7 @@ export function answerAt(
   query: URLSearchParams,
   body: Record<string, unknown> | null,
   ticket: string | null,
+  tree: TreeAt | null = null,
 ): Reply | null {
   /* Alive, and saying nothing about anybody's questions: a health check has no project. */
   if (path === '/healthz') {
@@ -778,7 +888,7 @@ export function answerAt(
       return { status: 400, body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'not a request' } } }
     }
     /* The calling session's place token, when its door URL carries one: who to tell about its proposals. */
-    return mcp(body as Rpc, placeToken(query.get(PLACE_PARAM)))
+    return mcp(body as Rpc, placeToken(query.get(PLACE_PARAM)), tree)
   }
 
   /*
@@ -799,12 +909,14 @@ export function answerAt(
         + 'because a guess is one project’s questions shown under another project’s name.',
       )
     }
-    const epic = str(query.get('epic'), MAX_EPIC)
-    const { standings: rows, trouble: unusable } = standings(project)
+    /* The key: an epic before the tree of spaces, a space on it (`quiz/key.ts`); its questions are its
+       own and every space's under it. */
+    const epic = str(query.get('epic'), MAX_KEY)
+    const { standings: rows, trouble: unusable } = standings(project, tree, epic || ROOT_KEY)
     if (!epic) return ok({ ok: true, project, epic: null, standings: rows, questions: [], trouble: unusable })
-    const { questions, problems, trouble, order } = shownEpic(project, epic)
-    const wrong = problems.length ? `${fileOf(project, epic)}: ${problems.join(' ')}` : null
-    return ok({ ok: true, project, epic, file: fileOf(project, epic), standings: rows, questions, order, trouble: trouble ?? wrong })
+    const { questions, problems, trouble, order } = shownEpic(project, epic, tree)
+    const wrong = problems.length ? `${fileOf(project, epic, tree)}: ${problems.join(' ')}` : null
+    return ok({ ok: true, project, epic, file: fileOf(project, epic, tree), standings: rows, questions, order, trouble: trouble ?? wrong })
   }
 
   /*
@@ -830,7 +942,7 @@ export function answerAt(
     if (refused) return refused
     const from = method === 'GET' ? { project: query.get('project'), epic: query.get('epic') } : (body ?? {})
     const project = usablePath(from.project)
-    const epic = str(from.epic, MAX_EPIC)
+    const epic = str(from.epic, MAX_KEY)
     if (!project || !epic) return bad('that did not say which project and which epic.')
     /* The count alone carries no word of the file: what the page reads with the questions. */
     if (path === '/api/proposals/count' && method === 'GET') return ok({ ok: true, open: openProposals(SITE, project, epic).length })
@@ -855,18 +967,18 @@ export function answerAt(
     if (refused) return refused
     const from = method === 'GET' ? { project: query.get('project'), epic: query.get('epic') } : (body ?? {})
     const project = usablePath(from.project)
-    const epic = str(from.epic, MAX_EPIC)
+    const epic = str(from.epic, MAX_KEY)
     if (!project || !epic) return bad('that did not say which project and which epic.')
     const reads = method === 'GET'
     const out =
       path === '/api/quiz' && reads
-        ? readQuiz(project, epic)
+        ? readQuiz(project, epic, tree)
         : path === '/api/quiz' && method === 'POST' && typeof body?.text === 'string'
-          ? writeQuiz(project, epic, body.text, typeof body.base === 'string' ? body.base : null, str(body.session, 64))
+          ? writeQuiz(project, epic, body.text, typeof body.base === 'string' ? body.base : null, str(body.session, 64), tree)
           : path === '/api/history' && reads
-            ? quizHistory(project, epic)
+            ? quizHistory(project, epic, tree)
             : path === '/api/undo' && method === 'POST'
-              ? undoQuiz(project, epic, str(body?.id, MAX_ID))
+              ? undoQuiz(project, epic, str(body?.id, MAX_ID), tree)
               : { error: 'that was not a request this door takes.' }
     if ('error' in out) return { status: out.status ?? 400, body: { ok: false, error: out.error, ...(out.theirs ? { file: out.theirs } : {}) } }
     /* A write of ours: an editor open on this project hears of it at once. */
@@ -893,7 +1005,7 @@ export function answerAt(
         + '.kehikot/learning/, so without a path there is no file to write to and nothing was recorded.',
       )
     }
-    const epic = str(body.epic, MAX_EPIC)
+    const epic = str(body.epic, MAX_KEY)
     if (!epic) return bad('that did not say which epic the question is about, so nothing was recorded.')
 
     /*
@@ -915,7 +1027,7 @@ export function answerAt(
       }
       /* Which dealing of the options that position is in, as the questions named it (`orderTag`).
          409 when it is no longer the one being shown: the page reads the questions again. */
-      const out = scoreShown(project, epic, id, chose, str(body.order, MAX_ID))
+      const out = scoreShown(project, epic, id, chose, str(body.order, MAX_ID), tree)
       if ('error' in out) return bad(out.error, out.dealt ? 409 : 400)
       return ok({ ok: true, ...out.scored })
     }
@@ -925,9 +1037,9 @@ export function answerAt(
      * question with no attempts is one whose key is withheld again: retake
      * genuinely puts the answers back out of reach, on the wire as well.
      */
-    const out = change({ op: 'retake', project, epic })
+    const out = change({ op: 'retake', project, epic }, tree)
     if (!out.ok) return bad(out.error)
-    const { questions, trouble, order } = shownEpic(project, epic)
+    const { questions, trouble, order } = shownEpic(project, epic, tree)
     return ok({ ok: true, said: out.said, questions, order, trouble })
   }
 
@@ -1012,7 +1124,7 @@ export async function answer(
       return ok({ jsonrpc: '2.0', id: body.id ?? null, result: { content: [{ type: 'text', text: at.why }], isError: true } })
     }
     delete args.projectPath
-    const reply = answerAt(method, path, query, { ...body, params: { ...params, arguments: { ...args, project: at.path } } }, ticket)
+    const reply = answerAt(method, path, query, { ...body, params: { ...params, arguments: { ...args, project: at.path } } }, ticket, await treeAt(at.path))
     if (at.movedFrom) addToAnswer(reply, DOOR_PROJECT_SAYS.followed(at.movedFrom, at.path))
     return reply
   }
@@ -1024,12 +1136,13 @@ export async function answer(
       const at = await resolveDoorProject(named)
       if (!at.ok) return bad(at.why)
       let reply: Reply | null
+      const tree = await treeAt(at.path)
       if (reads) {
         const asked = new URLSearchParams(query)
         asked.set('project', at.path)
-        reply = answerAt(method, path, asked, body, ticket)
+        reply = answerAt(method, path, asked, body, ticket, tree)
       } else {
-        reply = answerAt(method, path, query, { ...body, project: at.path }, ticket)
+        reply = answerAt(method, path, query, { ...body, project: at.path }, ticket, tree)
       }
       if (at.movedFrom && reply && typeof reply.body === 'object' && reply.body) {
         reply = { ...reply, body: { ...reply.body, said: DOOR_PROJECT_SAYS.followed(at.movedFrom, at.path) } }
@@ -1037,7 +1150,9 @@ export async function answer(
       return reply
     }
   }
-  return answerAt(method, path, query, body, ticket)
+  /* A read that came without the page's ticket still reads a project on the tree with its tree. */
+  const project = path.startsWith('/api/') ? usablePath(method === 'GET' ? query.get('project') : body?.project) : null
+  return answerAt(method, path, query, body, ticket, await treeAt(project))
 }
 
 const TOOLS = new Set(['quizzes', 'add_quiz', 'reword_quiz', 'drop_quiz', 'quiz_state'])

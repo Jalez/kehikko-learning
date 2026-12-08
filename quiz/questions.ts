@@ -2,16 +2,20 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, isAbsolute, relative, sep } from 'node:path'
 
-import { findQuote, normaliseQuote, resolveSource, uncitable } from 'kehikot-module-protocol'
+import { findQuote, flatten, nodeOf, normaliseQuote, resolveSource, rollUp, rooted, spaceSaid, uncitable, type SubtreeNode } from 'kehikot-module-protocol'
 import { z } from 'zod'
 
-import { citedText, dataFile, makeDir, put, rootOf } from '../store.ts'
+import { citedText, dataFile, makeDir, onTree, put, rootOf, type TreeAt } from '../store.ts'
 import { wrote as fileGone } from './news.ts'
-import { history, kept, record } from './history.ts'
+import { history, kept, record, type Spot } from './history.ts'
 import { emptyQuiz, idOf, keyOf, parseQuiz, quizProblems, serialiseQuiz, writable, type Question, type Quiz } from './format.ts'
+import { idsOfKey, keyOfIds, ROOT_KEY } from './key.ts'
 import { migrate, type Answers, type Stored } from './migrate.ts'
 import { orderTag, shownOrder, toFile, toShown } from './order.ts'
+import { ANSWERS, ORDER, QUESTIONS, moveIntoTree, settleMoves } from './tree.ts'
 import type { Asked, Attempt, Cited, HistoryEntry, QuizFile, Standing } from './types.ts'
+
+export type { TreeAt }
 
 /**
  * One project's questions and answers, as two kinds of file in
@@ -24,11 +28,26 @@ import type { Asked, Attempt, Cited, HistoryEntry, QuizFile, Standing } from './
  *   of the Markdown on purpose: an answer is a record of what a person did,
  *   not material to edit, and only `score` adds to it.
  *
+ * ## On the tree of spaces
+ *
+ * Once the host has moved the project to the tree, the questions are kept per
+ * SPACE, at every depth and Root included: each space's `questions.md` (and
+ * its undo trail) in its own `modules/learning/`, and `answers.json` and
+ * `order.json` in Root's, keyed by space (`quiz/key.ts`). Every function here
+ * takes the tree (`TreeAt`, from the host's `spaces.tree`; null before the
+ * move) and a key. A key's OWN file is what is written, edited and undone; a
+ * READ of a key is its whole subtree, nested like the tree, in the tree's
+ * order — the space's own questions, then each sub-space's — and what a space
+ * adds up to is rolled up with the protocol's `rollUp`. Root shows everything.
+ * Before the move, a key is an epic and its subtree is itself.
+ *
  * Every string that reaches this store comes from outside the process, so each
  * is bounded, once, by the numbers below; the doors interpolate them into
  * their own sentences rather than restating them.
  */
 export const MAX_EPIC = 80
+/** A space's key: its ids joined with `/` (`quiz/key.ts`). */
+export const MAX_KEY = 600
 export const MAX_QUESTION = 600
 export const MAX_OPTION = 240
 export const MIN_OPTIONS = 2
@@ -49,21 +68,77 @@ export const MAX_ATTEMPTS = 12
  */
 export const SLUG = /^[a-z0-9-]+$/
 
-const ANSWERS = 'answers.json'
-/** Each epic's salt for the order its options are shown in: `{ "<epic>": "<hex>" }`. See `saltOf`. */
-const ORDER = 'order.json'
-
 const answersSchema = z.record(z.record(z.array(z.object({ chose: z.number().int(), right: z.boolean(), at: z.string(), of: z.string().optional() }))))
 
-/** One epic's quiz, open. */
+const NO_TREE =
+  'This project keeps its data in its tree of spaces, and no Kehikot host said what that tree is, so no question was '
+  + 'read and nothing was written. Open the project in Kehikot.'
+
+/**
+ * Where a project's questions are, settled once per call: its resolved root, and on the tree the
+ * project's rooted tree (the flat folder moved in first, once, and Root's keys following the host's
+ * moves). `tree` is null before the move.
+ */
+interface Where {
+  root: string
+  tree: SubtreeNode | null
+}
+
+function whereOf(projectPath: string | null | undefined, at: TreeAt | null): { where: Where } | { trouble: string | null; nowhere: boolean } {
+  const root = rootOf(projectPath)
+  if (root === null) {
+    const { trouble } = dataFile(projectPath, ANSWERS)
+    return { trouble, nowhere: trouble === null }
+  }
+  if (!onTree(root)) return { where: { root, tree: null } }
+  if (!at) return { trouble: NO_TREE, nowhere: false }
+  const moved = moveIntoTree(root, at)
+  if (moved) return { trouble: moved, nowhere: false }
+  settleMoves(root)
+  return { where: { root, tree: rooted(at.tree) } }
+}
+
+/** The folder Root's files are in: Root's on the tree, the flat one before it. */
+const rootSpace = (where: Where): string[] | undefined => (where.tree ? [] : undefined)
+
+/** Where one key's own questions are, or null when the key names no space here (not a key, or a space the tree has not got). */
+function spotOf(where: Where, key: string): (Spot & { file: string; node: SubtreeNode | null }) | null {
+  if (!where.tree) return SLUG.test(key) ? { key, file: `${key}.md`, node: null } : null
+  const ids = idsOfKey(key)
+  const node = ids ? nodeOf(where.tree, ids) : null
+  return node ? { key: keyOfIds(node.ids), space: node.ids, file: QUESTIONS, node } : null
+}
+
+/**
+ * Every key a READ of `key` covers, in the order it shows them: the key itself, then each space under
+ * it, pre-order in the tree's order (the protocol's `flatten`). Before the move, the key alone.
+ */
+function keysUnder(where: Where, key: string): string[] {
+  const own = spotOf(where, key)
+  if (!own) return []
+  return own.node ? flatten(own.node).map((one) => keyOfIds(one.node.ids)) : [own.key]
+}
+
+/** What a question from a sub-space is shown under: the sub-space's names below the viewed space. Null for the viewed space's own. */
+function underOf(where: Where, view: string, key: string): string | null {
+  if (key === view || !where.tree) return null
+  const node = spotOf(where, key)?.node
+  const top = spotOf(where, view)?.node
+  return node && top ? spaceSaid(node.path.slice(top.depth)) : null
+}
+
+/** One key's quiz, open. */
 interface Held {
   quiz: Quiz
   /** The file as it is on disk, or null when there is none: what an undo puts back. */
   text: string | null
-  /** Every epic's answers, so a write puts the others back untouched. */
+  /** Every key's answers, so a write puts the others back untouched. */
   all: Answers
   /** The resolved project root: what every source path is relative to. */
   root: string
+  where: Where
+  /** Where this key's own file is. */
+  spot: Spot & { file: string }
 }
 
 /**
@@ -84,10 +159,12 @@ export interface Read {
   nowhere: boolean
 }
 
-function open(projectPath: string | null | undefined, epic: string): Opened {
-  const answers = dataFile(projectPath, ANSWERS)
-  const root = rootOf(projectPath)
-  if (answers.path === null || root === null) return { held: null, trouble: answers.trouble, nowhere: answers.trouble === null }
+function open(projectPath: string | null | undefined, epic: string, at: TreeAt | null): Opened {
+  const found = whereOf(projectPath, at)
+  if (!('where' in found)) return { held: null, ...found }
+  const { where } = found
+  const answers = dataFile(where.root, ANSWERS, rootSpace(where))
+  if (answers.path === null) return { held: null, trouble: answers.trouble, nowhere: answers.trouble === null }
   const refused = (trouble: string): Opened => ({ held: null, trouble, nowhere: false })
 
   let all: Answers = {}
@@ -102,38 +179,44 @@ function open(projectPath: string | null | undefined, epic: string): Opened {
       )
     }
   }
-  const unmoved = migrate(projectPath, all, answers.path)
-  if (unmoved) return refused(unmoved)
+  /* On the tree an old `questions.json` was moved with the rest (`moveIntoTree`). */
+  if (!where.tree) {
+    const unmoved = migrate(where.root, all, answers.path)
+    if (unmoved) return refused(unmoved)
+  }
 
   /* A file that is not there is an empty quiz and not trouble: it is what an
      epic nobody has written a question about looks like. */
+  const spot = spotOf(where, epic) ?? { key: epic, file: '', node: null }
   let text: string | null = null
-  if (SLUG.test(epic)) {
-    const file = dataFile(projectPath, `${epic}.md`)
+  if (spot.file) {
+    const file = dataFile(where.root, spot.file, spot.space)
     if (file.trouble) return refused(file.trouble)
     if (file.path !== null && existsSync(file.path)) text = readFileSync(file.path, 'utf8')
   }
-  return { held: { quiz: text === null ? emptyQuiz() : parseQuiz(text), text, all, root }, trouble: null, nowhere: false }
+  return { held: { quiz: text === null ? emptyQuiz() : parseQuiz(text), text, all, root: where.root, where, spot }, trouble: null, nowhere: false }
 }
 
 /**
  * Write one file, making the folder first. `makeDir` is called here and nowhere
  * on the read path, so opening a container against a repository leaves no
  * `.kehikot` in it until somebody writes something. A sentence when it could
- * not be done.
+ * not be done. `space`: the space's folder on the tree; `undefined`, the flat folder.
  */
-function save(projectPath: string | null | undefined, name: string, text: string): string | null {
-  const { dir, trouble } = makeDir(projectPath)
+function save(projectPath: string | null | undefined, name: string, text: string, space?: readonly string[]): string | null {
+  const { dir, trouble } = makeDir(projectPath, space)
   if (trouble) return trouble
-  const { path, trouble: after } = dir === null ? { path: null, trouble: null } : dataFile(projectPath, name)
+  const { path, trouble: after } = dir === null ? { path: null, trouble: null } : dataFile(projectPath, name, space)
   if (after) return after
   if (path === null) return NOWHERE
   put(path, text)
   return null
 }
 
-const saveAnswers = (projectPath: string | null | undefined, all: Answers) =>
-  save(projectPath, ANSWERS, `${JSON.stringify(all, null, 1)}\n`)
+const saveAnswers = (held: Held) => save(held.root, ANSWERS, `${JSON.stringify(held.all, null, 1)}\n`, rootSpace(held.where))
+
+/** Write a key's own quiz file. */
+const saveQuiz = (held: Held, text: string) => (held.spot.file ? save(held.root, held.spot.file, text, held.spot.space) : NOWHERE)
 
 /** Each question's source, looked for in its file. One read per file. */
 function citer(held: Held): (question: Question) => Cited | null {
@@ -223,10 +306,10 @@ export function asked(question: Question, attempts: Attempt[], source: Cited | n
 const PROCESS_SALT = randomBytes(16).toString('hex')
 
 /**
- * The secret half of an epic's shown order, kept in `order.json` beside the
- * answers and never sent anywhere.
+ * The secret half of a key's shown order, kept in `order.json` beside the
+ * answers (Root's, on the tree) and never sent anywhere.
  *
- * Minted the first time the epic's questions are served to the page, so the
+ * Minted the first time the key's questions are served to the page, so the
  * order is the same on every poll, after a reload and across a restart of this
  * server; `fresh` replaces it, which is what a retake does — the positions
  * somebody learned on the last pass are not the positions on the next.
@@ -235,8 +318,8 @@ const PROCESS_SALT = randomBytes(16).toString('hex')
  * already holds the quiz file it is about. A file that is missing or unreadable
  * is minted again: nothing in it is anybody's work.
  */
-function saltOf(projectPath: string | null | undefined, epic: string, fresh = false): string {
-  const { path } = dataFile(projectPath, ORDER)
+function saltOf(where: Where, epic: string, fresh = false): string {
+  const { path } = dataFile(where.root, ORDER, rootSpace(where))
   let all: Record<string, string> = {}
   try {
     if (path !== null && existsSync(path)) all = z.record(z.string()).parse(JSON.parse(readFileSync(path, 'utf8')))
@@ -245,7 +328,7 @@ function saltOf(projectPath: string | null | undefined, epic: string, fresh = fa
   }
   if (!fresh && all[epic]) return all[epic]
   const salt = randomBytes(16).toString('hex')
-  return save(projectPath, ORDER, `${JSON.stringify({ ...all, [epic]: salt }, null, 1)}\n`) === null ? salt : PROCESS_SALT
+  return save(where.root, ORDER, `${JSON.stringify({ ...all, [epic]: salt }, null, 1)}\n`, rootSpace(where)) === null ? salt : PROCESS_SALT
 }
 
 /** One question with its options in the shown order, and every index in it moved to match. */
@@ -259,8 +342,35 @@ function shown(one: Asked, salt: string): Asked {
   }
 }
 
+/** One key's own askable questions, as a page may know them, each with the key it is kept under. */
+function askedOf(held: Held): Asked[] {
+  const cite = citer(held)
+  const answers = held.all[held.spot.key] ?? {}
+  return held.quiz.questions
+    .filter((question) => keyOf(question) !== null)
+    .map((question) => asked(question, counted(question, answers[question.id]), cite(question)))
+}
+
+/** A read of every key under `epic` (`keysUnder`), each opened once, in the order a view shows them; or why not. */
+function openUnder(projectPath: string | null | undefined, epic: string, at: TreeAt | null): { opened: Held[]; where: Where | null } & Read {
+  const first = open(projectPath, epic, at)
+  if (!first.held) return { opened: [], where: null, trouble: first.trouble, nowhere: first.nowhere }
+  const { where } = first.held
+  const opened: Held[] = []
+  for (const key of keysUnder(where, epic)) {
+    const one = key === first.held.spot.key ? first : open(projectPath, key, at)
+    if (!one.held) return { opened: [], where, trouble: one.trouble, nowhere: false }
+    opened.push(one.held)
+  }
+  if (!opened.length) opened.push(first.held)
+  return { opened, where, trouble: null, nowhere: false }
+}
+
+/** The name the dealing of a view's questions is told by: every salt of a key with questions in it, in the view's order. */
+const dealingOf = (salts: string[]): string | null => (salts.length ? orderTag(salts.join('\n')) : null)
+
 /**
- * One epic's questions AS THE PAGE IS SENT THEM: `forEpic`, with each
+ * One key's questions AS THE PAGE IS SENT THEM: `forEpic`, with each
  * question's options shuffled (`quiz/order.ts`). The page never sees file
  * order, nor anything it could be worked out from — the options are simply in
  * another order, and `attempts[].chose` and `answer` are positions in it.
@@ -268,39 +378,63 @@ function shown(one: Asked, salt: string): Asked {
  * `order` names this dealing (`orderTag`), for the page to send back with an
  * answer; null when there is nothing to answer.
  */
-export function shownEpic(projectPath: string | null | undefined, epic: string): ReturnType<typeof forEpic> & { order: string | null } {
-  const out = forEpic(projectPath, epic)
-  if (!out.questions.length) return { ...out, order: null }
-  const salt = saltOf(projectPath, epic)
-  return { ...out, questions: out.questions.map((one) => shown(one, salt)), order: orderTag(salt) }
+export function shownEpic(projectPath: string | null | undefined, epic: string, at: TreeAt | null = null): ReturnType<typeof forEpic> & { order: string | null } {
+  const { opened, where, trouble, nowhere } = openUnder(projectPath, epic, at)
+  if (!where) return { questions: [], problems: [], trouble, nowhere, order: null }
+  const questions: Asked[] = []
+  const salts: string[] = []
+  for (const held of opened) {
+    const mine = askedOf(held)
+    if (!mine.length) continue
+    const salt = saltOf(where, held.spot.key)
+    salts.push(salt)
+    const under = underOf(where, epic, held.spot.key)
+    questions.push(...mine.map((one) => ({ ...shown(one, salt), ...(under ? { under } : {}) })))
+  }
+  return { questions, problems: problemsOf(where, epic, opened), trouble, nowhere, order: dealingOf(salts) }
+}
+
+/** What is wrong with the files of a view: the key's own as they are, a sub-space's under its file's name. */
+function problemsOf(where: Where, epic: string, opened: Held[]): string[] {
+  return opened.flatMap((held) => {
+    const problems = quizProblems(held.quiz)
+    return held.spot.key === epic ? problems : problems.map((problem) => `${fileIn(where, held.spot)}: ${problem}`)
+  })
 }
 
 /**
- * One epic's questions, as a page is allowed to know them, in the order the
- * file has them. A question that cannot be asked — no option ticked, or two —
- * is left out, and `problems` says so, in sentences that name no option.
+ * One key's questions, as a page is allowed to know them, in the order the
+ * files have them: the key's own, then each space's under it. A question that
+ * cannot be asked — no option ticked, or two — is left out, and `problems` says
+ * so, in sentences that name no option.
  */
-export function forEpic(projectPath: string | null | undefined, epic: string): { questions: Asked[]; problems: string[] } & Read {
-  const { held, trouble, nowhere } = open(projectPath, epic)
-  if (!held) return { questions: [], problems: [], trouble, nowhere }
-  const cite = citer(held)
-  const answers = held.all[epic] ?? {}
-  const questions = held.quiz.questions
-    .filter((question) => keyOf(question) !== null)
-    .map((question) => asked(question, counted(question, answers[question.id]), cite(question)))
-  return { questions, problems: quizProblems(held.quiz), trouble, nowhere }
+export function forEpic(projectPath: string | null | undefined, epic: string, at: TreeAt | null = null): { questions: Asked[]; problems: string[] } & Read {
+  const { opened, where, trouble, nowhere } = openUnder(projectPath, epic, at)
+  if (!where) return { questions: [], problems: [], trouble, nowhere }
+  const questions = opened.flatMap((held) => {
+    const under = underOf(where, epic, held.spot.key)
+    return askedOf(held).map((one) => (under ? { ...one, under } : one))
+  })
+  return { questions, problems: problemsOf(where, epic, opened), trouble, nowhere }
 }
 
-/** Where an epic's questions are, relative to the project root: what a person is told to open. */
-export function fileOf(projectPath: string | null | undefined, epic: string): string {
-  const { path } = dataFile(projectPath, `${epic}.md`)
-  const root = rootOf(projectPath)
-  return path && root ? relative(root, path).split(sep).join('/') : `${epic}.md`
+/** A key's own file, relative to the project root. */
+function fileIn(where: Where, spot: Spot & { file: string }): string {
+  const { path } = dataFile(where.root, spot.file, spot.space)
+  return path ? relative(where.root, path).split(sep).join('/') : spot.file
 }
 
-/** The epics that have a quiz file in this project. */
-function epics(projectPath: string | null | undefined): string[] {
-  const { path } = dataFile(projectPath, ANSWERS)
+/** Where a key's own questions are, relative to the project root: what a person is told to open. */
+export function fileOf(projectPath: string | null | undefined, epic: string, at: TreeAt | null = null): string {
+  const found = whereOf(projectPath, at)
+  const spot = 'where' in found ? spotOf(found.where, epic) : null
+  return spot && 'where' in found ? fileIn(found.where, spot) : `${epic}.md`
+}
+
+/** Every key with questions of its own in this project: each epic's file before the move, every space of the tree on it. */
+function epics(where: Where): string[] {
+  if (where.tree) return keysUnder(where, ROOT_KEY)
+  const { path } = dataFile(where.root, ANSWERS)
   if (path === null || !existsSync(dirname(path))) return []
   return readdirSync(dirname(path))
     .filter((name) => name.endsWith('.md') && SLUG.test(name.slice(0, -3)))
@@ -308,20 +442,53 @@ function epics(projectPath: string | null | undefined): string[] {
     .sort()
 }
 
-/** What each epic in one project adds up to. The no-epic screen is drawn from this. */
-export function standings(projectPath: string | null | undefined): { standings: Standing[] } & Read {
-  /* Opened once with no epic first, so a project still holding the old
-     `questions.json` is moved before its files are listed. */
-  const { trouble, nowhere } = open(projectPath, '')
-  if (trouble || nowhere) return { standings: [], trouble, nowhere }
-  const rows: Standing[] = []
-  for (const epic of epics(projectPath)) {
-    const { questions } = forEpic(projectPath, epic)
-    if (!questions.length) continue
-    const last = questions.map((question) => question.attempts.at(-1))
-    rows.push({ epic, questions: questions.length, answered: last.filter(Boolean).length, right: last.filter((one) => one?.right).length })
+/** What a key's questions add up to: its own, before anything under it. */
+function tally(questions: { attempts: Attempt[] }[]): { questions: number; answered: number; right: number } {
+  const last = questions.map((question) => question.attempts.at(-1))
+  return { questions: questions.length, answered: last.filter(Boolean).length, right: last.filter((one) => one?.right).length }
+}
+
+/**
+ * What each key in one project adds up to. Before the move, each epic with
+ * questions; on the tree, every space under `epic` (Root by default), in the
+ * tree's order with its depth under it, each adding up to its own questions
+ * and everything under it (the protocol's `rollUp`). A space with nothing
+ * under it at all is left out.
+ */
+export function standings(projectPath: string | null | undefined, at: TreeAt | null = null, epic: string = ROOT_KEY): { standings: Standing[] } & Read {
+  /* Opened once first, so a project still holding the old `questions.json` is
+     moved before its files are listed. */
+  const first = open(projectPath, epic, at)
+  if (!first.held) return { standings: [], trouble: first.trouble, nowhere: first.nowhere }
+  const { where } = first.held
+  const own = (key: string) => {
+    const held = key === first.held!.spot.key ? first.held : open(projectPath, key, at).held
+    return held ? tally(askedOf(held)) : tally([])
   }
-  return { standings: rows, trouble, nowhere }
+  if (!where.tree) {
+    const rows: Standing[] = []
+    for (const key of epics(where)) {
+      const sum = own(key)
+      if (sum.questions) rows.push({ epic: key, ...sum })
+    }
+    return { standings: rows, trouble: null, nowhere: false }
+  }
+  const top = spotOf(where, epic)?.node
+  if (!top) return { standings: [], trouble: null, nowhere: false }
+  const rows: Standing[] = []
+  rollUp<ReturnType<typeof tally>, ReturnType<typeof tally>>(
+    top,
+    (node) => own(keyOfIds(node.ids)),
+    (mine, children, node) => {
+      const sum = [mine, ...children].reduce((a, b) => ({ questions: a.questions + b.questions, answered: a.answered + b.answered, right: a.right + b.right }))
+      if (sum.questions) rows.push({ epic: keyOfIds(node.ids), name: node.depth ? spaceSaid(node.path) : node.name, depth: node.depth - top.depth, ...sum })
+      return sum
+    },
+  )
+  /* `rollUp` combines bottom-up; a view lists them top-down, in the tree's order. */
+  const order = keysUnder(where, epic)
+  rows.sort((a, b) => order.indexOf(a.epic) - order.indexOf(b.epic))
+  return { standings: rows, trouble: null, nowhere: false }
 }
 
 /** One question with everything about it, key included. */
@@ -334,30 +501,87 @@ export interface Keyed {
 }
 
 /**
- * One epic's questions WITH the key, for the one caller entitled to it.
+ * One key's OWN questions WITH the key, for the one caller entitled to it.
  *
  * Not reachable from anything the page can call. `doors.ts` uses it for the
  * MCP `quizzes` tool, which prints the key only under `reveal: true` or once a
  * reader has answered. A separate function rather than a flag on `forEpic`, so
  * that `grep -n withKey doors.ts` is the whole audit.
  */
-export function withKey(projectPath: string | null | undefined, epic: string): { questions: Keyed[]; problems: string[] } & Read {
-  const { held, trouble, nowhere } = open(projectPath, epic)
+export function withKey(projectPath: string | null | undefined, epic: string, at: TreeAt | null = null): { questions: Keyed[]; problems: string[] } & Read {
+  const { held, trouble, nowhere } = open(projectPath, epic, at)
   if (!held) return { questions: [], problems: [], trouble, nowhere }
+  return { questions: keyedOf(held), problems: quizProblems(held.quiz), trouble, nowhere }
+}
+
+function keyedOf(held: Held): Keyed[] {
   const cite = citer(held)
-  const answers = held.all[epic] ?? {}
-  const questions = held.quiz.questions.map((question) => ({
+  const answers = held.all[held.spot.key] ?? {}
+  return held.quiz.questions.map((question) => ({
     question,
     key: keyOf(question),
     attempts: counted(question, answers[question.id]),
     source: cite(question),
   }))
-  return { questions, problems: quizProblems(held.quiz), trouble, nowhere }
 }
 
-/** Which epics' files hold a question with this id. An id is unique in a file, not in a project. */
-export function epicsOf(projectPath: string | null | undefined, id: string): string[] {
-  return epics(projectPath).filter((epic) => open(projectPath, epic).held?.quiz.questions.some((one) => one.id === id))
+/** One space of a subtree read with the key: its own questions, and what it and everything under it add up to. */
+export interface KeyedSpace {
+  key: string
+  /** What a person calls it: Root, or its names root first. */
+  name: string
+  /** How deep it is under the space that was read: 0 for that space. */
+  depth: number
+  file: string
+  questions: Keyed[]
+  problems: string[]
+  /** Its own questions and every space's under it, rolled up (`rollUp`). */
+  total: { questions: number; answered: number; right: number }
+}
+
+/**
+ * `withKey` for a key and every space under it, in the order a view shows them, each with its
+ * rolled-up total: what the MCP `quizzes` tool prints for a space. Before the move, the epic alone.
+ */
+export function withKeyUnder(projectPath: string | null | undefined, epic: string, at: TreeAt | null = null): { spaces: KeyedSpace[] } & Read {
+  const { opened, where, trouble, nowhere } = openUnder(projectPath, epic, at)
+  if (!where) return { spaces: [], trouble, nowhere }
+  const byKey = new Map(opened.map((held) => [held.spot.key, held]))
+  const totals = new Map<string, KeyedSpace['total']>()
+  const top = spotOf(where, epic)?.node
+  const tallied = (key: string) => tally(byKey.get(key) ? keyedOf(byKey.get(key)!).filter((one) => one.key !== null) : [])
+  if (top) {
+    rollUp<KeyedSpace['total'], KeyedSpace['total']>(top, (node) => tallied(keyOfIds(node.ids)), (mine, children, node) => {
+      const sum = [mine, ...children].reduce((a, b) => ({ questions: a.questions + b.questions, answered: a.answered + b.answered, right: a.right + b.right }))
+      totals.set(keyOfIds(node.ids), sum)
+      return sum
+    })
+  }
+  const spaces = opened.map((held): KeyedSpace => {
+    const node = held.spot.space ? spotOf(where, held.spot.key)?.node : null
+    return {
+      key: held.spot.key,
+      name: node ? (node.depth ? spaceSaid(node.path) : node.name) : held.spot.key,
+      depth: node && top ? node.depth - top.depth : 0,
+      file: fileIn(where, held.spot),
+      questions: keyedOf(held),
+      problems: quizProblems(held.quiz),
+      total: totals.get(held.spot.key) ?? tallied(held.spot.key),
+    }
+  })
+  return { spaces, trouble: null, nowhere: false }
+}
+
+/**
+ * Which keys' files hold a question with this id: under `within` (a key, and every space under it) or,
+ * with none, anywhere in the project. An id is unique in a file, not in a project.
+ */
+export function epicsOf(projectPath: string | null | undefined, id: string, at: TreeAt | null = null, within: string | null = null): string[] {
+  const found = whereOf(projectPath, at)
+  if (!('where' in found)) return []
+  const { where } = found
+  const keys = within === null ? epics(where) : keysUnder(where, within)
+  return keys.filter((key) => open(projectPath, key, at).held?.quiz.questions.some((one) => one.id === id))
 }
 
 /**
@@ -379,15 +603,17 @@ export interface QuestionState {
 }
 
 /**
- * Every question of one epic — or, with no epic, of every epic in the project —
- * and whether it has been answered, in the order the files have them.
+ * Every question of one key and every space under it — or, with no key, of
+ * every key in the project — and whether it has been answered, in the order
+ * the files have them.
  */
-export function questionStates(projectPath: string | null | undefined, epic: string | null): { states: QuestionState[] } & Read {
-  const first = open(projectPath, epic ?? '')
+export function questionStates(projectPath: string | null | undefined, epic: string | null, at: TreeAt | null = null): { states: QuestionState[] } & Read {
+  const first = open(projectPath, epic ?? '', at)
   if (!first.held) return { states: [], trouble: first.trouble, nowhere: first.nowhere }
+  const { where } = first.held
   const states: QuestionState[] = []
-  for (const one of epic === null ? epics(projectPath) : [epic]) {
-    const { held, trouble } = one === epic ? first : open(projectPath, one)
+  for (const one of epic === null ? epics(where) : keysUnder(where, epic)) {
+    const { held, trouble } = one === first.held.spot.key ? first : open(projectPath, one, at)
     if (!held) return { states: [], trouble, nowhere: false }
     const answers = held.all[one] ?? {}
     for (const question of held.quiz.questions) {
@@ -510,27 +736,34 @@ function uncite(quiz: Quiz, label: string | null): void {
   quiz.sources = quiz.sources.filter((one) => one.label !== label)
 }
 
-export function change(op: Op): Done {
-  if (!SLUG.test(op.epic)) {
-    return no(
-      `"${op.epic.slice(0, MAX_EPIC)}" is not an epic slug. A slug is lower-case letters, digits and hyphens — it is `
-      + 'what list_epics prints, not the title of the epic.',
-    )
-  }
-  const { held, trouble, nowhere } = open(op.project, op.epic)
+export function change(op: Op, at: TreeAt | null = null): Done {
+  const { held, trouble, nowhere } = open(op.project, op.epic, at)
   /* Nothing is written while there is no project, and nothing is written while
      a file is unreadable. */
   if (nowhere) return no(NOWHERE)
   if (!held) return no(trouble ?? NOWHERE)
+  if (!held.spot.file) {
+    return no(
+      held.where.tree
+        ? `"${op.epic.slice(0, MAX_KEY)}" is not a space of this project: give its path of ids ("auth/sign-in"), or "/" for Root. Nothing was written.`
+        : `"${op.epic.slice(0, MAX_EPIC)}" is not an epic slug. A slug is lower-case letters, digits and hyphens — it is `
+          + 'what list_epics prints, not the title of the epic.',
+    )
+  }
   const { quiz, all } = held
 
   if (op.op === 'retake') {
-    const forgotten = Object.values(all[op.epic] ?? {}).filter((attempts) => attempts.length).length
-    delete all[op.epic]
-    const wrote = forgotten ? saveAnswers(op.project, all) : null
+    /* A retake of a space is a retake of everything it shows: its own questions and every space's under it. */
+    const keys = keysUnder(held.where, held.spot.key)
+    const forgotten = keys.reduce((sum, key) => sum + Object.values(all[key] ?? {}).filter((attempts) => attempts.length).length, 0)
+    for (const key of keys) delete all[key]
+    const wrote = forgotten ? saveAnswers(held) : null
     if (wrote) return no(wrote)
     /* A new pass, a new order: where the right option sat last time says nothing about this time. */
-    if (held.text !== null) saltOf(op.project, op.epic, true)
+    for (const key of keys) {
+      const one = key === held.spot.key ? held : open(op.project, key, at).held
+      if (one?.text != null) saltOf(held.where, key, true)
+    }
     return { ok: true, said: `${forgotten} answer${forgotten === 1 ? '' : 's'} forgotten for ${op.epic}`, id: op.epic }
   }
 
@@ -541,10 +774,10 @@ export function change(op: Op): Done {
         + 'exactly "Why:", "Sources:" or "---". Reword it. Nothing was written.',
       )
     }
-    const wrote = save(op.project, `${op.epic}.md`, serialiseQuiz(quiz))
+    const wrote = saveQuiz(held, serialiseQuiz(quiz))
     if (wrote) return no(wrote)
     /* Recorded with what the file held before, so the person can undo it. */
-    record(op.project, op.epic, held.text, { agent: op.agent ?? 'an agent', summary: said })
+    record(held.root, held.spot, held.text, { agent: op.agent ?? 'an agent', summary: said })
     return { ok: true, said, id }
   }
 
@@ -632,8 +865,9 @@ export function score(
   epic: string,
   id: string,
   chose: number,
+  at: TreeAt | null = null,
 ): { scored: Scored } | { error: string } {
-  const { held, trouble, nowhere } = open(projectPath, epic)
+  const { held, trouble, nowhere } = open(projectPath, epic, at)
   if (nowhere) return { error: NOWHERE }
   if (!held) return { error: trouble ?? NOWHERE }
   const question = held.quiz.questions.find((one) => one.id === id)
@@ -649,10 +883,10 @@ export function score(
     }
   }
   const attempt: Attempt = { chose, right: chose === key, at: new Date().toISOString() }
-  const mine = (held.all[epic] ??= {})
+  const mine = (held.all[held.spot.key] ??= {})
   mine[id] = [...(mine[id] ?? []), { ...attempt, of: stamp(question) }].slice(-MAX_ATTEMPTS)
   const attempts = counted(question, mine[id])
-  const wrote = saveAnswers(projectPath, held.all)
+  const wrote = saveAnswers(held)
   if (wrote) return { error: wrote }
   return { scored: { right: attempt.right, answer: key, why: question.why, attempt, asked: asked(question, attempts, citer(held)(question)) } }
 }
@@ -684,18 +918,33 @@ export function scoreShown(
   id: string,
   chose: number,
   dealing: string,
+  at: TreeAt | null = null,
 ): { scored: Scored } | { error: string; dealt?: true } {
-  const question = open(projectPath, epic).held?.quiz.questions.find((one) => one.id === id)
+  const { opened, where } = openUnder(projectPath, epic, at)
+  /* The page shows a key's whole subtree: the question is in whichever of those files holds it. */
+  const holding = opened.filter((held) => held.quiz.questions.some((one) => one.id === id && keyOf(one) !== null))
+  if (holding.length > 1) {
+    return {
+      error:
+        `there is a question "${id.slice(0, MAX_ID)}" in each of ${holding.map((held) => held.spot.key).join(', ')}, so it cannot be told which `
+        + 'was answered. Nothing was recorded. Answer it from inside its own space.',
+    }
+  }
+  const held = holding[0]
+  const question = held?.quiz.questions.find((one) => one.id === id)
   /* Nothing to translate against: `score` says why, in its own words. */
-  if (!question || keyOf(question) === null) return score(projectPath, epic, id, chose)
-  const salt = saltOf(projectPath, epic)
+  if (!where || !held || !question) return score(projectPath, epic, id, chose, at)
+  /* The view's dealing: every salt of a key with questions, in the order the page was sent them. */
+  const salts = opened.filter((one) => askedOf(one).length).map((one) => saltOf(where, one.spot.key))
   /* A position from another dealing is not read in this one: refused, never guessed at. */
-  if (dealing !== orderTag(salt)) return dealing ? { error: DEALT, dealt: true } : { error: UNDEALT }
+  if (dealing !== dealingOf(salts)) return dealing ? { error: DEALT, dealt: true } : { error: UNDEALT }
+  const salt = saltOf(where, held.spot.key)
   const order = shownOrder(`${salt}\n${id}`, question.options)
   /* A position that is not one is passed on as it came, and refused there. */
-  const out = score(projectPath, epic, id, toFile(order, chose) ?? chose)
+  const out = score(projectPath, held.spot.key, id, toFile(order, chose) ?? chose, at)
   if ('error' in out) return out
-  const asked = shown(out.scored.asked, salt)
+  const under = underOf(where, epic, held.spot.key)
+  const asked = { ...shown(out.scored.asked, salt), ...(under ? { under } : {}) }
   return { scored: { ...out.scored, answer: asked.answer ?? -1, attempt: asked.attempts.at(-1) ?? out.scored.attempt, asked } }
 }
 
@@ -730,10 +979,17 @@ function fileOfHeld(held: Held): QuizFile {
   return { text: held.text ?? '', version: versionOf(held.text), sources }
 }
 
-function opened(projectPath: string | null | undefined, epic: string): { held: Held } | Refused {
-  if (!SLUG.test(epic)) return { error: `"${epic.slice(0, MAX_EPIC)}" is not an epic slug, so there is no file of that name.` }
-  const { held, trouble } = open(projectPath, epic)
-  return held ? { held } : { error: trouble ?? NOWHERE }
+function opened(projectPath: string | null | undefined, epic: string, at: TreeAt | null): { held: Held } | Refused {
+  const { held, trouble } = open(projectPath, epic, at)
+  if (!held) return { error: trouble ?? NOWHERE }
+  if (!held.spot.file) {
+    return {
+      error: held.where.tree
+        ? `"${epic.slice(0, MAX_KEY)}" is not a space of this project, so there are no questions of its own to open.`
+        : `"${epic.slice(0, MAX_EPIC)}" is not an epic slug, so there is no file of that name.`,
+    }
+  }
+  return { held }
 }
 
 /**
@@ -745,8 +1001,8 @@ function opened(projectPath: string | null | undefined, epic: string): { held: H
  * ticket and the page asks only on that press; `grep -n readQuiz doors.ts` is
  * the audit. An epic with no file yet is an empty text with no version.
  */
-export function readQuiz(projectPath: string | null | undefined, epic: string): { file: QuizFile } | Refused {
-  const out = opened(projectPath, epic)
+export function readQuiz(projectPath: string | null | undefined, epic: string, at: TreeAt | null = null): { file: QuizFile } | Refused {
+  const out = opened(projectPath, epic, at)
   return 'held' in out ? { file: fileOfHeld(out.held) } : out
 }
 
@@ -767,8 +1023,9 @@ export function writeQuiz(
   text: string,
   base: string | null,
   session: string,
+  at: TreeAt | null = null,
 ): { file: QuizFile } | Refused {
-  const out = opened(projectPath, epic)
+  const out = opened(projectPath, epic, at)
   if (!('held' in out)) return out
   const { held } = out
   if (text.length > MAX_QUIZ_CHARS) return { status: 413, error: `That is longer than ${MAX_QUIZ_CHARS} characters, which is more than this module keeps.` }
@@ -781,11 +1038,11 @@ export function writeQuiz(
   }
   const next = text.replace(/\r\n/g, '\n')
   if (next !== (held.text ?? '')) {
-    const wrote = save(projectPath, `${epic}.md`, next)
+    const wrote = saveQuiz(held, next)
     if (wrote) return { error: wrote }
-    record(projectPath, epic, held.text, { agent: 'person', summary: 'edited in the page', session })
+    record(held.root, held.spot, held.text, { agent: 'person', summary: 'edited in the page', session })
   }
-  return readQuiz(projectPath, epic)
+  return readQuiz(projectPath, epic, at)
 }
 
 /**
@@ -793,20 +1050,20 @@ export function writeQuiz(
  * text the person accepted, recorded in the undo trail under the person's name with the proposal's
  * summary. Answers the trouble, or null when written.
  */
-export function writeProposed(projectPath: string | null | undefined, epic: string, text: string, summary: string): string | null {
-  const out = opened(projectPath, epic)
+export function writeProposed(projectPath: string | null | undefined, epic: string, text: string, summary: string, at: TreeAt | null = null): string | null {
+  const out = opened(projectPath, epic, at)
   if (!('held' in out)) return out.error
   if (text.length > MAX_QUIZ_CHARS) return `That is longer than ${MAX_QUIZ_CHARS} characters, which is more than this module keeps.`
-  const wrote = save(projectPath, `${epic}.md`, text.replace(/\r\n/g, '\n'))
+  const wrote = saveQuiz(out.held, text.replace(/\r\n/g, '\n'))
   if (wrote) return wrote
-  record(projectPath, epic, out.held.text, { agent: 'person', summary })
+  record(out.held.root, out.held.spot, out.held.text, { agent: 'person', summary })
   return null
 }
 
 /** An epic's undo trail, newest first. */
-export function quizHistory(projectPath: string | null | undefined, epic: string): { entries: HistoryEntry[] } | Refused {
-  const out = opened(projectPath, epic)
-  return 'held' in out ? { entries: history(projectPath, epic) } : out
+export function quizHistory(projectPath: string | null | undefined, epic: string, at: TreeAt | null = null): { entries: HistoryEntry[] } | Refused {
+  const out = opened(projectPath, epic, at)
+  return 'held' in out ? { entries: history(out.held.root, out.held.spot) } : out
 }
 
 /**
@@ -814,21 +1071,22 @@ export function quizHistory(projectPath: string | null | undefined, epic: string
  * an entry (by `person`), so it can be undone in turn. Undoing the write that
  * created the file removes it.
  */
-export function undoQuiz(projectPath: string | null | undefined, epic: string, id: string): { file: QuizFile } | Refused {
-  const out = opened(projectPath, epic)
+export function undoQuiz(projectPath: string | null | undefined, epic: string, id: string, at: TreeAt | null = null): { file: QuizFile } | Refused {
+  const out = opened(projectPath, epic, at)
   if (!('held' in out)) return out
-  const entry = kept(projectPath, epic, id)
+  const { held } = out
+  const entry = kept(held.root, held.spot, id)
   if (!entry) return { status: 404, error: `There is no entry "${id.slice(0, 40)}" in the history of ${epic}.` }
   if (entry.before === null) {
-    const { path } = dataFile(projectPath, `${epic}.md`)
+    const { path } = dataFile(held.root, held.spot.file, held.spot.space)
     if (path !== null && existsSync(path)) {
       rmSync(path)
       fileGone(path)
     }
   } else {
-    const wrote = save(projectPath, `${epic}.md`, entry.before)
+    const wrote = saveQuiz(held, entry.before)
     if (wrote) return { error: wrote }
   }
-  record(projectPath, epic, out.held.text, { agent: 'person', summary: `undo: ${entry.summary}` })
-  return readQuiz(projectPath, epic)
+  record(held.root, held.spot, held.text, { agent: 'person', summary: `undo: ${entry.summary}` })
+  return readQuiz(projectPath, epic, at)
 }

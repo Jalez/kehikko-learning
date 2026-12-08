@@ -17,9 +17,21 @@ import type { HistoryEntry } from './types.ts'
  *
  * `before` is the whole file, key and all. It is on disk beside the file it
  * came from and no door serves it: the list a page is sent has no `before`.
+ *
+ * On the tree of spaces the trail FOLLOWS ITS FILE: each space's `history.json`
+ * is beside its `questions.md`, so a space the host moves takes its trail with
+ * it, and every entry in a space's trail is that space's (the key an entry was
+ * written under is not compared there: it is the space's old name after a move).
+ * Before the tree, one trail for the project, told apart by key.
  */
 
 const FILE = 'history.json'
+/** Where one set of questions is kept: its key, and its space's folder on the tree (`undefined`: the flat folder). */
+export interface Spot {
+  key: string
+  space?: readonly string[]
+}
+
 /** How many entries each epic keeps. */
 export const HISTORY_PER_EPIC = 50
 
@@ -30,8 +42,8 @@ export interface Kept extends HistoryEntry {
   session?: string
 }
 
-function load(projectPath: string | null | undefined): { path: string; entries: Kept[] } | null {
-  const { path } = dataFile(projectPath, FILE)
+function load(projectPath: string | null | undefined, spot: Spot): { path: string; entries: Kept[] } | null {
+  const { path } = dataFile(projectPath, FILE, spot.space)
   if (path === null) return null
   if (!existsSync(path)) return { path, entries: [] }
   try {
@@ -43,17 +55,21 @@ function load(projectPath: string | null | undefined): { path: string; entries: 
   }
 }
 
-/** Remember what `epic`'s file held before a write. Never throws: the write it records has its own answer. */
+/** The entries of one set of questions in a trail: on the tree, the whole of its space's trail. */
+const mineOf = (entries: Kept[], spot: Spot): Kept[] => (spot.space ? entries : entries.filter((one) => one.epic === spot.key))
+
+/** Remember what a set of questions' file held before a write. Never throws: the write it records has its own answer. */
 export function record(
   projectPath: string | null | undefined,
-  epic: string,
+  spot: Spot,
   before: string | null,
   by: { agent: string; summary: string; session?: string },
 ): void {
-  if (makeDir(projectPath).dir === null) return
-  const trail = load(projectPath)
+  if (makeDir(projectPath, spot.space).dir === null) return
+  const trail = load(projectPath, spot)
   if (!trail) return
-  const mine = trail.entries.filter((one) => one.epic === epic)
+  const epic = spot.key
+  const mine = mineOf(trail.entries, spot)
   if (by.session && mine.at(-1)?.session === by.session) return
   const entry: Kept = {
     id: crypto.randomUUID().slice(0, 8),
@@ -68,15 +84,14 @@ export function record(
   put(trail.path, `${JSON.stringify({ entries: [...trail.entries.filter((one) => !drop.has(one.id)), entry] }, null, 1)}\n`)
 }
 
-/** An epic's trail, newest first, without the previous texts. */
-export function history(projectPath: string | null | undefined, epic: string): HistoryEntry[] {
-  return (load(projectPath)?.entries ?? [])
-    .filter((one) => one.epic === epic)
+/** A set of questions' trail, newest first, without the previous texts; each entry under the key it is asked by now. */
+export function history(projectPath: string | null | undefined, spot: Spot): HistoryEntry[] {
+  return mineOf(load(projectPath, spot)?.entries ?? [], spot)
     .reverse()
-    .map(({ id, epic: of, at, agent, summary }) => ({ id, epic: of, at, agent, summary }))
+    .map(({ id, at, agent, summary }) => ({ id, epic: spot.key, at, agent, summary }))
 }
 
 /** One entry, with what the file held before it. */
-export function kept(projectPath: string | null | undefined, epic: string, id: string): Kept | null {
-  return load(projectPath)?.entries.find((one) => one.epic === epic && one.id === id) ?? null
+export function kept(projectPath: string | null | undefined, spot: Spot, id: string): Kept | null {
+  return mineOf(load(projectPath, spot)?.entries ?? [], spot).find((one) => one.id === id) ?? null
 }

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 
 import { events, publish, resolveDoorProject, watching } from 'kehikot-module-protocol/serve'
 
-import { dataFile, rootOf } from '../store.ts'
+import { isTreeFolder, newsFolder, newsFolderOf, ours, rootOf } from '../store.ts'
 
 /**
  * Telling the reading page that a project's questions changed, over one held stream: the page never
@@ -31,8 +31,7 @@ export const topicOf = (dir: string) => `questions:${dir}`
 
 /** This module's folder in `project`, without making it; null when there is none to watch. */
 export function folderOf(project: string | null | undefined): string | null {
-  const { path } = dataFile(project, 'x.md')
-  return path === null ? null : dirname(path)
+  return newsFolder(project)
 }
 
 /*
@@ -48,7 +47,9 @@ const told = new Map<string, string>()
 /** What the folder holds, as names, sizes and times; '' when it is not there. Half-written files are left out. */
 export function stamp(dir: string): string {
   try {
-    return readdirSync(dir)
+    /* On the tree, this module's files in every space's folder under the `.kehikot`. */
+    const names = isTreeFolder(dir) ? readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(ours) : readdirSync(dir)
+    return names
       .filter((name) => !name.endsWith('.tmp'))
       .sort()
       .map((name) => {
@@ -83,7 +84,7 @@ export function changed(dir: string | null | undefined): void {
 
 /** A file this module wrote or removed: news for the folder it is in. */
 export function wrote(file: string): void {
-  changed(dirname(file))
+  changed(newsFolderOf(file))
 }
 
 interface Watched {
@@ -118,7 +119,10 @@ function watchFolder(dir: string, root: string): void {
   if (!at) return
   stop(dir)
   try {
-    const watcher = watch(at, () => {
+    const tree = at === dir && isTreeFolder(dir)
+    const watcher = watch(at, { recursive: tree }, (_event, name) => {
+      /* On the tree, only a change in one of this module's folders is news. */
+      if (tree && typeof name === 'string' && !ours(name)) return
       if (watching(topicOf(dir)) === 0) {
         stop(dir)
         return

@@ -383,9 +383,12 @@ export const MANIFEST: Manifest = manifestSchema.parse({
    * protocol refuses that in so many words.
    */
   reacts: ['passage', 'containers', 'parts'],
+  /* 2: on the tree of spaces each space keeps its own questions (`quiz/tree.ts` moves the flat folder in, once). */
+  dataVersion: 2,
   declares: {
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
-    uses: ['passage:set', 'showing:set', 'state:keep', 'agents:message'],
+    /* spaces:read for `spaces.tree`: on the tree of spaces, which space keeps which questions (`treeAt` in doors.ts). */
+    uses: ['passage:set', 'showing:set', 'state:keep', 'agents:message', 'spaces:read'],
     storage: true,
     prompt: false,
   },
@@ -395,7 +398,7 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   services: {
     [MODULE_FOLDERS]: {
       name: 'Quiz',
-      folders: [{ folder: moduleFolder(ID), says: 'The questions written about each epic\'s paper, one Markdown file per epic, and how they were answered.', derived: false }],
+      folders: [{ folder: moduleFolder(ID), says: 'The questions written about each space\'s paper, one Markdown file per space (per epic before the tree of spaces), and how they were answered.', derived: false }],
     },
   },
   health: '/healthz',

@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
-import { kehikotDir, moduleDir, withKehikotIgnored, within } from 'kehikot-module-protocol'
+import { KEHIKOT_DIR, kehikotDir, moduleDir, moduleFolder, spaceOfKehikotPath, withKehikotIgnored, within, type SpaceHold, type SpaceNode } from 'kehikot-module-protocol'
+import { ensureModuleDir, projectOnTree } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
 import { wrote } from './quiz/news.ts'
@@ -28,7 +29,71 @@ import { wrote } from './quiz/news.ts'
  * symlink to somewhere else is exactly the case a string comparison misses.
  * A file's name is a constant or an epic slug that has been checked for shape;
  * no door here takes a filename.
+ *
+ * ## The tree of spaces
+ *
+ * Once the host has moved the project's `.kehikot` to the tree of spaces
+ * (`projectOnTree`), each space keeps its own questions in its own folder,
+ * `<space>/modules/learning/questions.md` with its undo trail beside it, and
+ * Root's folder (`.kehikot/modules/learning/`) keeps `answers.json` and
+ * `order.json` for the whole project. `space` below names that folder: its ids
+ * (`[]` for Root), or `undefined` for the flat folder of a project that has not
+ * moved. A space's folder is the host's to make; this module only ever makes
+ * its own `modules/learning/` in one (`ensureModuleDir`).
  */
+
+/**
+ * The project's tree of spaces as the host answers `spaces.tree`: the tree, and which space holds each
+ * epic now (`holds`). What every read and write is handed once the project is on the tree; null before.
+ */
+export interface TreeAt {
+  tree: readonly SpaceNode[]
+  holds: readonly SpaceHold[]
+}
+
+/** Whether the host has moved this project to the tree of spaces. */
+export function onTree(projectPath: string | null | undefined): boolean {
+  const root = rootOf(projectPath)
+  return root !== null && projectOnTree(root)
+}
+
+/**
+ * The folder a watcher follows for this project's questions: the flat folder before the move, and on the
+ * tree the project's whole `.kehikot`, watched recursively, since each space's questions are in its own
+ * folder under it (`ours` says which changes are this module's). Null with no project.
+ */
+export function newsFolder(projectPath: string | null | undefined): string | null {
+  const root = rootOf(projectPath)
+  if (root === null) return null
+  return projectOnTree(root) ? kehikotDir(root) : moduleDir(root, ID)
+}
+
+/** Whether a news folder is a whole tree (`.kehikot`), watched recursively. */
+export const isTreeFolder = (dir: string): boolean => basename(dir) === KEHIKOT_DIR
+
+/** Whether a path relative to a `.kehikot` folder is a file of this module, in any space at any depth. */
+export function ours(rel: string): boolean {
+  return spaceOfKehikotPath(rel)?.module === moduleFolder(ID)
+}
+
+/** The news folder a file this module wrote is followed by: on the tree, the `.kehikot` it is under; else its own folder. */
+export function newsFolderOf(file: string): string {
+  const at = file.lastIndexOf(`/${KEHIKOT_DIR}/`)
+  if (at >= 0 && spaceOfKehikotPath(file.slice(at + 1))) return file.slice(0, at + 1 + KEHIKOT_DIR.length)
+  return dirname(file)
+}
+
+/**
+ * The last tree a door was handed for each project: for the one caller that is not handed one, the
+ * proposals site (`proposals.ts`), whose `text` and `write` the protocol calls with a project and a key.
+ */
+const trees = new Map<string, TreeAt>()
+export function rememberTree(projectPath: string, at: TreeAt | null): void {
+  if (at) trees.set(projectPath, at)
+}
+export function knownTree(projectPath: string): TreeAt | null {
+  return trees.get(projectPath) ?? null
+}
 
 /**
  * One file in this module's folder, or a sentence about why there is not one.
@@ -41,7 +106,7 @@ import { wrote } from './quiz/news.ts'
  * Reading does not create anything. `makeDir()` is what creates, and it is
  * called on the write path only.
  */
-export function dataFile(projectPath: string | null | undefined, name: string): { path: string | null; trouble: string | null } {
+export function dataFile(projectPath: string | null | undefined, name: string, space?: readonly string[]): { path: string | null; trouble: string | null } {
   const root = projectRoot(projectPath)
   if (root === null) return { path: null, trouble: null }
   if ('trouble' in root) return { path: null, trouble: root.trouble }
@@ -49,7 +114,7 @@ export function dataFile(projectPath: string | null | undefined, name: string): 
   /* Every level, because any of them can be the link. Only what exists can be
      resolved and only what exists can escape; `makeDir` checks again AFTER
      creating. */
-  const dir = moduleDir(root.path, ID)
+  const dir = moduleDir(root.path, ID, space ? [...space] : undefined)
   if (dir === null) return { path: null, trouble: null }
   const path = join(dir, name)
   for (const level of [kehikotDir(root.path), dir, path]) {
@@ -63,12 +128,21 @@ export function dataFile(projectPath: string | null | undefined, name: string): 
 /**
  * Make this module's folder, and tell the project's `.gitignore` about it —
  * once. Called before a write and not before a read, so that looking at a
- * project never changes it.
+ * project never changes it. On the tree, this module's folder in one space
+ * (`space`), never the space's own folder: a space with no folder moved or was
+ * removed, and that is said.
  */
-export function makeDir(projectPath: string | null | undefined): { dir: string | null; trouble: string | null } {
+export function makeDir(projectPath: string | null | undefined, space?: readonly string[]): { dir: string | null; trouble: string | null } {
   const root = projectRoot(projectPath)
   if (root === null) return { dir: null, trouble: null }
   if ('trouble' in root) return { dir: null, trouble: root.trouble }
+  if (space) {
+    try {
+      return { dir: ensureModuleDir(root.path, ID, [...space]), trouble: null }
+    } catch (error) {
+      return { dir: null, trouble: `${(error as Error).message} Nothing was written.` }
+    }
+  }
 
   const dir = moduleDir(root.path, ID)
   if (dir === null) return { dir: null, trouble: null }
@@ -94,7 +168,12 @@ export function put(file: string, text: string): void {
   wrote(file)
 }
 
-/** The largest file a quote is looked for in. A paper's chapter is far smaller. */
+/**
+ * The largest file a quote is looked for in. A paper's chapter is far smaller.
+ * `citedText` below is this module's ONE read of the paper: it reads cited
+ * files by path, never a paper's descriptor, so where a paper keeps its own
+ * record does not reach this module.
+ */
 const MAX_CITED_BYTES = 5_000_000
 
 /**
