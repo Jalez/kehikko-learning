@@ -26,7 +26,7 @@
     "@uiw/react-codemirror": "^4.25.12",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "kehikot-module-protocol": "git+https://github.com/Jalez/kehikko-protocol.git#5a554f7608fe9929fc2bf95304c4c63ddb8e3d1e",
+    "kehikot-module-protocol": "git+https://github.com/Jalez/kehikko-protocol.git#993540c157c54a25bcda008d3f37447cf82f9639",
     "lucide-react": "^1.33.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
