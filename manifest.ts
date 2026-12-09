@@ -388,7 +388,8 @@ export const MANIFEST: Manifest = manifestSchema.parse({
   declares: {
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
     /* spaces:read for `spaces.tree`: on the tree of spaces, which space keeps which questions (`treeAt` in doors.ts). */
-    uses: ['passage:set', 'showing:set', 'state:keep', 'agents:message', 'spaces:read'],
+    /* content:report for `content.changed`: an answer recorded or forgotten is news to whoever waits on it (a walk-through's cue), so nobody asks on a clock (protocol 2.146.0, news). */
+    uses: ['passage:set', 'showing:set', 'state:keep', 'agents:message', 'spaces:read', 'content:report'],
     storage: true,
     prompt: false,
   },

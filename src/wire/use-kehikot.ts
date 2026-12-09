@@ -111,6 +111,12 @@ export interface Kehikot {
    */
   show: (documents: Passage[]) => void
   /**
+   * Say that what this module keeps changed (`content.changed`): an answer was recorded, or the answers were
+   * forgotten. Every module that follows this one's news (`context.content`, the source being this module's id) reads
+   * again — a walk-through waiting for a question to be answered, say — instead of asking on a clock. Fire and forget.
+   */
+  changed: () => void
+  /**
    * Declare what the container's header carries (`kehikot.header`): the whole list, every time; the
    * client replays the last one after every greeting. Call it with `[]` to take the menus away.
    */
@@ -203,13 +209,22 @@ export function useKehikot(id: string, onGoto: GotoHandler): Kehikot {
     },
     [request],
   )
+  const changed = useCallback(
+    () => {
+      /* No epic: a space at any depth is named by its path, which is no epic slug, so the news is for every epic of this
+         module, the same at Root and at every depth. Refused by a host that never learned the method, or before the
+         greeting: no fault in this page. */
+      void request('content.changed', {}).catch(() => {})
+    },
+    [request],
+  )
 
   const { where, projectPath, project, passage, chosen, parts, resize, filters, point, header, footer, drawsFooter, kept, read, remember, ready, loading } = host
   const epic = quizKeyOf(host.context, host.epic)
   const keeps = useMemo<KeepsFor>(() => ({ kept, read, remember }), [kept, read, remember])
   return useMemo(
-    () => ({ where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, header, footer, drawsFooter, press, pressed, keeps, ready, loading }),
-    [where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, header, footer, drawsFooter, pressed, keeps, ready, loading],
+    () => ({ where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, press, pressed, keeps, ready, loading }),
+    [where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, pressed, keeps, ready, loading],
   )
 }
 
