@@ -250,6 +250,31 @@ describe('the quiz', () => {
     expect(screen.getByText(/Nothing has been asked about this paper yet/)).toBeTruthy()
   })
 
+  test('no blank module: the empty epic says the skill that fills it, spelled as the kehikko’s agent runs one', () => {
+    const { container } = render(
+      <QuizView
+        epic="e"
+        questions={[]}
+        onAnswer={() => {}}
+        onPoint={() => {}}
+        pointed={null}
+        onRetake={() => {}}
+        trouble={null}
+        busy={false}
+        room={ROOMY}
+        onEdit={() => {}}
+        agent={{ name: 'Pal', skillPrefix: '$' }}
+      />,
+    )
+    expect(container.querySelector('[data-skill="quiz-from-chapter"] code')?.textContent).toBe('$quiz-from-chapter')
+    expect(screen.getByText('Type $quiz-from-chapter in Pal.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy $quiz-from-chapter' })).toBeTruthy()
+    /* The manual way stays beside it. */
+    expect(container.querySelector('[data-edit="empty"]')).toBeTruthy()
+    /* This module calls no services, so there is no "Ask the agent". */
+    expect(container.querySelector('[data-ask]')).toBeNull()
+  })
+
   test('the score says all three numbers rather than a percentage', () => {
     render(
       <QuizView
@@ -296,6 +321,8 @@ describe('the screens that are not errors', () => {
     render(<NoEpic project={null} standings={[]} />)
     expect(screen.getByText('No paper is open')).toBeTruthy()
     expect(screen.getByText(/No questions have been written in this project yet/)).toBeTruthy()
+    /* Without the agent's spelling, both. */
+    expect(screen.getByText('Type /quiz-from-chapter (or $quiz-from-chapter) in your agent.')).toBeTruthy()
   })
 
   /* The screen for no project at all — hosted without a folder, or nothing framing the page — is
