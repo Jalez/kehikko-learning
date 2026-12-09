@@ -55,6 +55,11 @@ export interface Asked {
   /** The key, as a position in `options`, and only once it has been earned. `null` means "not yet, and not from here". */
   answer: number | null
   why: string | null
+  /**
+   * On the tree of spaces, a question from a space UNDER the one being read: that space's names below
+   * it ("Sign-in" or "Auth › Sign-in"). Absent for the read space's own questions.
+   */
+  under?: string
 }
 
 /** One write to an epic's quiz file, as the editor's history lists it. The previous text stays on disk. */
@@ -92,9 +97,15 @@ export interface QuizChange {
   version: string | null
 }
 
-/** What one epic's questions add up to, for a container that has not opened them. */
+/**
+ * What one epic's questions add up to, for a container that has not opened them. On the tree of
+ * spaces, one space's: its own questions and every space's under it, rolled up; `epic` is its key.
+ */
 export interface Standing {
   epic: string
+  /** On the tree: what a person calls the space, and how deep it is under the space that was read. */
+  name?: string
+  depth?: number
   questions: number
   answered: number
   right: number

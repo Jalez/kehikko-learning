@@ -17,3 +17,16 @@ Nobody tags by hand: merging the version bump is the release.
    same run. A push that keeps the version releases nothing; a newer version
    without notes fails the run. If a check fails nothing is published: fix it
    in a PR with a newer version.
+
+## The tree of spaces
+
+- On a project the host moved to the tree, each space keeps its own
+  `questions.md` and `history.json` in `<space>/modules/learning/`; Root keeps
+  `answers.json`, `order.json` and the proposals for every space, keyed by the
+  space's path of ids (`quiz/key.ts`, `/` for Root). See the README.
+- Every function in `quiz/questions.ts` takes the tree (`TreeAt`, from the
+  host's `spaces.tree`, asked once per request in `doors.ts`). A read of a key is
+  its whole subtree through the protocol's `flatten`; totals through `rollUp`.
+  No branch for Root or any depth, and never a walk of the folders.
+- The only read of paper files is `citedText` in `store.ts`; this module reads
+  no paper descriptor.

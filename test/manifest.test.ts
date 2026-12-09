@@ -83,7 +83,7 @@ describe('the manifest', () => {
     expect(MANIFEST.declares?.storage).toBe(true)
   })
 
-  test('asks for exactly four capabilities: to point the canvas at a passage, to say what it shows, to keep its view, and to tell a proposing agent once', () => {
+  test('asks for exactly five capabilities: to point the canvas at a passage, to say what it shows, to keep its view, to tell a proposing agent once, and to read the tree of spaces', () => {
     /* This test used to assert `[]`, and then `['passage:set']`, and the essay
        in manifest.ts argued for each in turn. The first exception was that every
        question here is ANCHORED — so a question IS a passage, and a container
@@ -93,7 +93,8 @@ describe('the manifest', () => {
        able to know it so a neighbour can narrow to this pane the way this pane
        narrows to the paper. The third is `state:keep`: which of Source and
        Preview is in front in the editor is a way of looking the host keeps per
-       container.
+       container. The fifth is `spaces:read`: on the tree of spaces, which
+       space keeps which questions, and what is under it (`spaces.tree`).
 
        Nothing else. A capability asked for and never used is the fastest way to
        teach somebody to press yes without reading. The first is used in exactly
@@ -101,7 +102,7 @@ describe('the manifest', () => {
        by `dev/pointing.mjs` from where a host sits — and the second is sent by
        the program when the documents on screen change, compared as a string,
        and never on a press. */
-    expect(MANIFEST.declares?.uses).toEqual(['passage:set', 'showing:set', 'state:keep', 'agents:message'])
+    expect(MANIFEST.declares?.uses).toEqual(['passage:set', 'showing:set', 'state:keep', 'agents:message', 'spaces:read'])
   })
 
   test('says which context fields it moves on, and only those', () => {
@@ -121,7 +122,7 @@ describe('the manifest', () => {
        module that no longer exists. This catches the declaration being changed
        without the argument. */
     const source = readFileSync(join(here, 'manifest.ts'), 'utf8')
-    expect(source).toContain("uses: ['passage:set', 'showing:set', 'state:keep', 'agents:message']")
+    expect(source).toContain("uses: ['passage:set', 'showing:set', 'state:keep', 'agents:message', 'spaces:read']")
     expect(source).not.toContain('A kept string would still have nothing to hold')
     expect(source).toContain("reacts: ['passage', 'containers']")
     expect(source).not.toContain('nothing is asked for, and that is not an oversight')

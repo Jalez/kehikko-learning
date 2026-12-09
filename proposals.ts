@@ -6,6 +6,7 @@ import { ID } from './manifest.ts'
 import { poke } from './quiz/live.ts'
 import { changed, folderOf } from './quiz/news.ts'
 import { readQuiz, writeProposed } from './quiz/questions.ts'
+import { knownTree } from './store.ts'
 
 /**
  * Proposed changes to an epic's questions: an agent proposes, the person accepts
@@ -21,14 +22,22 @@ export const PROPOSALS: ProposalDoorOptions = {
   module: ID,
 }
 
+/**
+ * The protocol's keeper, in Root's folder on the tree of spaces (`.kehikot/modules/learning/proposals/all.json`,
+ * moved there with the rest by this module's move, or once by the keeper when the move left it) and in the flat
+ * folder before the host moved the project (protocol 2.144.0).
+ */
+const keeper = fileKeeper(ID, { space: [] })
+
 export const SITE: ProposalSite = {
-  keeper: fileKeeper(ID),
+  keeper,
+  /* The protocol calls these with a project and a key only: the tree is the one a door was last handed. */
   text(project, epic) {
-    const read = readQuiz(project, epic)
+    const read = readQuiz(project, epic, knownTree(project))
     return 'file' in read && read.file.version !== null ? read.file.text : null
   },
   write(project, epic, text, proposal) {
-    const wrote = writeProposed(project, epic, text, `accepted a proposal by ${proposal.by.name}: ${proposal.why}`)
+    const wrote = writeProposed(project, epic, text, `accepted a proposal by ${proposal.by.name}: ${proposal.why}`, knownTree(project))
     if (wrote) return { ok: false, why: wrote }
     poke(project)
     return { ok: true }

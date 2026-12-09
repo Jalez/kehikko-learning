@@ -4,6 +4,8 @@ import type { EpicPart, FilterChoice, FilterGroup, FooterItemInput, HeaderItemIn
 import type { HostEvents } from 'kehikot-module-protocol/client'
 import { useHost, type Host, type KeepsFor } from 'kehikot-module-protocol/client/react'
 
+import { quizKeyOf } from '../../quiz/key.ts'
+
 /**
  * What this page reads off the host: the protocol's `useHost`, and the three things this module
  * adds on top of it.
@@ -40,7 +42,11 @@ export type { Passage }
 
 export interface Kehikot {
   where: Where
-  /** Which epic is open, or null. Null is a real screen here, not an error. */
+  /**
+   * Which questions are open: on the tree of spaces, the space the person is in (its key, `/` for
+   * Root: `quiz/key.ts`), whose questions are its own and every space's under it; before it, the open
+   * epic, or null. Null is a real screen here, not an error.
+   */
   epic: string | null
   /**
    * The folder this canvas is standing in, or null.
@@ -198,7 +204,8 @@ export function useKehikot(id: string, onGoto: GotoHandler): Kehikot {
     [request],
   )
 
-  const { where, epic, projectPath, project, passage, chosen, parts, resize, filters, point, header, footer, drawsFooter, kept, read, remember, ready, loading } = host
+  const { where, projectPath, project, passage, chosen, parts, resize, filters, point, header, footer, drawsFooter, kept, read, remember, ready, loading } = host
+  const epic = quizKeyOf(host.context, host.epic)
   const keeps = useMemo<KeepsFor>(() => ({ kept, read, remember }), [kept, read, remember])
   return useMemo(
     () => ({ where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, header, footer, drawsFooter, press, pressed, keeps, ready, loading }),

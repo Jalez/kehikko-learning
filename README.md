@@ -233,9 +233,33 @@ distinct class string between them — so there is no styling channel either.
   Answers survive a reload because they are on disk and not in the page.
 - **A store inside the project.** `<project>/.kehikot/learning/<epic>.md` — plain
   Markdown, beside the work, readable and editable by anybody who has the
-  repository open.
+  repository open. On the tree of spaces, one `questions.md` per space instead
+  (see "On the tree of spaces").
 - **Two screens that are not errors.** A canvas standing on no epic, and a host
   that gave no project path. See below.
+
+## On the tree of spaces
+
+Once Kehikot has moved a project's `.kehikot` to the tree of spaces, every space
+keeps its own questions in its own folder, at every depth, Root included:
+
+- `questions.md` and `history.json` (its undo trail) in each space's
+  `modules/learning/` — Root's is `<project>/.kehikot/modules/learning/`. A space
+  the host moves takes both with it.
+- `answers.json` and `order.json` in Root's folder, for every space, keyed by the
+  space's path of ids (`auth/sign-in`; `/` for Root). They follow each move the
+  host logs once (`keys.json` records the last one followed). The proposals book
+  is in Root's folder too, and `moved.json` says what moved in.
+- `<project>/.kehikot/learning/` — everything, before the move; kept after it,
+  untouched, for the person to remove. An epic no space holds any more stays
+  there and is not moved.
+
+A read of a space is its own questions and then every space's under it, in the
+tree's order (the protocol's `flatten`), each from a sub-space marked with that
+space; what a space adds up to is its own and everything under it (`rollUp`).
+The editor, the history and a new question are always one space's own file.
+The server asks the host for the tree (`spaces.tree`, under `spaces:read`); the
+move runs once on the first read that has it (`quiz/tree.ts`).
 
 ## The path is the partition
 
@@ -629,6 +653,8 @@ quiz/types.ts      the shapes both sides name — one type import, nothing of th
 quiz/format.ts     the Markdown file: the only reader and writer of one
 quiz/questions.ts  the store, the rules, asked() and score()
 quiz/migrate.ts    the one move out of the old questions.json
+quiz/key.ts        the name a set of questions is kept under: a space (an epic before the tree)
+quiz/tree.ts       the move into the tree of spaces, and Root's keys following the host's moves
 quiz/history.ts    what each file held before every write, for undo
 quiz/projects.ts   what is left of "which project" now the path is the partition
 dev/*.mjs          probes that drive a real browser; see below

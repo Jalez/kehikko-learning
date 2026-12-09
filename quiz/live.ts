@@ -1,8 +1,12 @@
 import { existsSync, readdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
-import { dataFile } from '../store.ts'
+import { spaceOfKehikotPath } from 'kehikot-module-protocol'
+
+import { dataFile, isTreeFolder, newsFolder, ours } from '../store.ts'
+import { keyOfIds } from './key.ts'
 import { SLUG, versionOf } from './questions.ts'
+import { QUESTIONS } from './tree.ts'
 import type { QuizChange } from './types.ts'
 
 /**
@@ -36,12 +40,20 @@ interface Group {
 
 const groups = new Map<string, Group>()
 
+/** The key a file in the watched folder is the questions of, or '' when it is none: an epic's file, or on the tree a space's `questions.md`. */
+function keyOfFile(dir: string, name: string): string {
+  if (!isTreeFolder(dir)) return name.endsWith('.md') && SLUG.test(name.slice(0, -3)) ? name.slice(0, -3) : ''
+  const at = ours(name) ? spaceOfKehikotPath(name) : null
+  return at && at.rest === QUESTIONS ? keyOfIds(at.ids) : ''
+}
+
 function versions(dir: string): Map<string, string> {
   const found = new Map<string, string>()
   if (!existsSync(dir)) return found
-  for (const name of readdirSync(dir)) {
-    const epic = name.endsWith('.md') ? name.slice(0, -3) : ''
-    if (!SLUG.test(epic)) continue
+  const names = isTreeFolder(dir) ? readdirSync(dir, { recursive: true, encoding: 'utf8' }) : readdirSync(dir)
+  for (const name of names) {
+    const epic = keyOfFile(dir, name)
+    if (!epic) continue
     try {
       found.set(epic, versionOf(readFileSync(join(dir, name), 'utf8')))
     } catch {
@@ -65,7 +77,11 @@ function rescan(group: Group): void {
 function attach(group: Group): void {
   if (group.watcher || !existsSync(group.dir)) return
   try {
-    group.watcher = watch(group.dir, () => settle(group))
+    const tree = isTreeFolder(group.dir)
+    group.watcher = watch(group.dir, { recursive: tree }, (_event, name) => {
+      if (tree && typeof name === 'string' && !ours(name)) return
+      settle(group)
+    })
     group.watcher.on('error', () => {
       group.watcher?.close()
       group.watcher = null
@@ -86,8 +102,8 @@ function settle(group: Group): void {
 
 /** This module's folder in a project, without making it; or why there is none. */
 function folder(project: string | null | undefined): { dir: string } | { error: string } {
-  const { path, trouble } = dataFile(project, 'x.md')
-  return path === null ? { error: trouble ?? 'that did not say which project.' } : { dir: dirname(path) }
+  const dir = newsFolder(project)
+  return dir === null ? { error: dataFile(project, 'x.md').trouble ?? 'that did not say which project.' } : { dir }
 }
 
 /**
