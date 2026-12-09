@@ -266,9 +266,8 @@ describe('the quiz', () => {
         agent={{ name: 'Pal', skillPrefix: '$' }}
       />,
     )
-    expect(container.querySelector('[data-skill="quiz-from-chapter"] [data-command]')?.textContent).toBe('$quiz-from-chapter')
-    /* The sentence draws each command as a key chip, so it is read whole off its element. */
-    expect(container.querySelector('[data-how]')?.textContent).toBe('Type $quiz-from-chapter in Pal.')
+    expect(container.querySelector('[data-skill="quiz-from-chapter"] code')?.textContent).toBe('$quiz-from-chapter')
+    expect(screen.getByText('Type $quiz-from-chapter in Pal.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Copy $quiz-from-chapter' })).toBeTruthy()
     /* The manual way stays beside it. */
     expect(container.querySelector('[data-edit="empty"]')).toBeTruthy()
@@ -319,11 +318,11 @@ describe('the screens that are not errors', () => {
   })
 
   test('no epic and no questions says both things', () => {
-    const { container } = render(<NoEpic project={null} standings={[]} />)
+    render(<NoEpic project={null} standings={[]} />)
     expect(screen.getByText('No paper is open')).toBeTruthy()
     expect(screen.getByText(/No questions have been written in this project yet/)).toBeTruthy()
     /* Without the agent's spelling, both. */
-    expect(container.querySelector('[data-how]')?.textContent).toBe('Type /quiz-from-chapter (or $quiz-from-chapter) in your agent.')
+    expect(screen.getByText('Type /quiz-from-chapter (or $quiz-from-chapter) in your agent.')).toBeTruthy()
   })
 
   /* The screen for no project at all — hosted without a folder, or nothing framing the page — is
