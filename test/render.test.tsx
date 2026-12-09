@@ -266,7 +266,7 @@ describe('the quiz', () => {
         agent={{ name: 'Pal', skillPrefix: '$' }}
       />,
     )
-    expect(container.querySelector('[data-skill="quiz-from-chapter"] code')?.textContent).toBe('$quiz-from-chapter')
+    expect(container.querySelector('[data-skill="quiz-from-chapter"] [data-command]')?.textContent).toBe('$quiz-from-chapter')
     expect(screen.getByText('Type $quiz-from-chapter in Pal.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Copy $quiz-from-chapter' })).toBeTruthy()
     /* The manual way stays beside it. */
