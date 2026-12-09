@@ -93,7 +93,7 @@ export function App() {
     )
   }, [])
 
-  const { where, epic, projectPath, project, passage, chosen, containers, parts: epicParts, resize, filters, point, show: tell, changed, header, footer, drawsFooter, press, pressed, keeps, ready, loading } = useKehikot(
+  const { where, epic, projectPath, project, passage, chosen, containers, parts: epicParts, resize, filters, point, show: tell, changed, header, footer, drawsFooter, press, pressed, keeps, ready, loading, agent } = useKehikot(
     ID,
     onGoto,
   )
@@ -778,7 +778,7 @@ export function App() {
 
   const screen =
     !projectPath ? null : !epic ? (
-      <NoEpic project={project} standings={standings} />
+      <NoEpic project={project} standings={standings} agent={agent} />
     ) : editing ? (
       <QuizEditor
         files={files}
@@ -843,6 +843,7 @@ export function App() {
         part={part}
         onPart={setPart}
         footed={footed}
+        agent={agent}
       />
       </>
     )

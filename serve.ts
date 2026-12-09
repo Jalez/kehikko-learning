@@ -2,7 +2,7 @@
 import { run } from 'kehikot-module-protocol/run'
 
 import { stopDigester } from './digest.ts'
-import { answer, BUILD, MANIFEST, stream, TICKET } from './doors.ts'
+import { answer, BUILD, MANIFEST, ours, servingAt, stream, TICKET } from './doors.ts'
 import { ID, PREFERRED_PORT } from './manifest.ts'
 
 /**
@@ -15,7 +15,7 @@ import { ID, PREFERRED_PORT } from './manifest.ts'
  * on Vite. A build that is not this checkout's is never served: `run` answers
  * the page with a 503 saying which commit each is, and the command to run.
  */
-await run({
+const running = await run({
   id: ID,
   prefer: PREFERRED_PORT,
   dir: import.meta.dirname,
@@ -24,6 +24,10 @@ await run({
   stream,
   build: BUILD,
   ticket: TICKET,
+  ours,
   /* A digest still waiting for its quiet while is dropped; `list_proposals` keeps every decision. */
   onStop: stopDigester,
 })
+
+/* The skills name the origin really bound. */
+servingAt(running.origin)
