@@ -28,6 +28,12 @@ const ASKED = 'What did the methods chapter measure first?'
 const IN_FILE = ['Satisfaction', 'Confidence', 'Attendance', 'Grades', 'Nothing at all']
 let dir = ''
 let posted: Record<string, unknown>[] = []
+/* What the page told the host it changed (`content.changed`): one per recorded answer or retake, none for a refused one. */
+let reported: unknown[] = []
+const hear = (event: MessageEvent) => {
+  const data = event.data as { method?: unknown; params?: unknown } | null
+  if (data?.method === 'content.changed') reported.push(data.params)
+}
 
 const stored = () => {
   const file = join(dir, KEHIKOT_DIR, 'learning', 'answers.json')
@@ -40,6 +46,8 @@ beforeEach(() => {
   resetServerStanding()
   mailbox.forget?.()
   posted = []
+  reported = []
+  window.addEventListener('message', hear)
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'learning-dealt-')))
   writeFileSync(join(dir, 'methods.tex'), 'The methods chapter measured satisfaction first and confidence second.')
   door('POST', '/mcp', new URLSearchParams(), {
@@ -65,6 +73,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  window.removeEventListener('message', hear)
   globalThis.fetch = realFetch
   document.getElementById('ticket')?.remove()
   document.documentElement.className = ''
@@ -110,6 +119,7 @@ describe('asked again somewhere else, and pressed here before it reads again', (
     await press('Confidence')
     expect(posted).toEqual([{ project: dir, epic: EPIC, id, chose: at, order: before.order }])
     expect(stored()).toEqual({})
+    expect(reported).toEqual([])
     expect(document.body.textContent).toContain('Nothing was recorded. Look at the options again and choose.')
     expect(document.documentElement.innerHTML).not.toContain(WHY)
     /* And it has read again, by itself: the options are where the server has them now. */
@@ -120,6 +130,8 @@ describe('asked again somewhere else, and pressed here before it reads again', (
     await press('Confidence')
     expect(posted.at(-1)).toEqual({ project: dir, epic: EPIC, id, chose: now.questions[0]!.options.indexOf('Confidence'), order: now.order })
     expect(stored()[id]).toMatchObject([{ chose: IN_FILE.indexOf('Confidence'), right: false }])
+    /* Recorded: said once (for every epic: a space's key is no epic slug), so a walk-through waiting on it reads again without a clock. */
+    expect(reported).toEqual([{}])
     expect(document.body.textContent).not.toContain('Look at the options again')
   })
 })

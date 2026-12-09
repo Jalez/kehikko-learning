@@ -93,7 +93,7 @@ export function App() {
     )
   }, [])
 
-  const { where, epic, projectPath, project, passage, chosen, containers, parts: epicParts, resize, filters, point, show: tell, header, footer, drawsFooter, press, pressed, keeps, ready, loading } = useKehikot(
+  const { where, epic, projectPath, project, passage, chosen, containers, parts: epicParts, resize, filters, point, show: tell, changed, header, footer, drawsFooter, press, pressed, keeps, ready, loading } = useKehikot(
     ID,
     onGoto,
   )
@@ -557,6 +557,8 @@ export function App() {
         setTrouble(null)
         setDealt(null)
         setQuestions((was) => was.map((question) => (question.id === id ? out.asked : question)))
+        /* An attempt was recorded: whoever follows this module's news reads again (`content.changed`). */
+        changed()
         /*
          * And the reader stays exactly where they are.
          *
@@ -581,7 +583,7 @@ export function App() {
         void refresh()
       }
     },
-    [projectPath, epic, order, refresh],
+    [projectPath, epic, order, refresh, changed],
   )
 
   /**
@@ -647,12 +649,13 @@ export function App() {
       setDealt(null)
       setQuestions(out.questions)
       setOrder(out.order)
+      changed()
     } finally {
       writing.current = false
       setBusy(false)
       void refresh()
     }
-  }, [projectPath, epic, refresh])
+  }, [projectPath, epic, refresh, changed])
 
   /*
    * Ask the host for the height this page actually is. The observer is
