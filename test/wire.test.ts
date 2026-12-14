@@ -7,15 +7,15 @@ import { AskFailed, resetServerStanding, serverStanding } from 'kehikot-module-p
 
 import { TICKET, answerAt as door } from '../doors.ts'
 import { answer, files, openEpic, retake } from '../src/store/ask.ts'
+import { headerOf, streams } from './events.ts'
 
 /**
- * The page's store against the real doors, with `fetch` and `EventSource` as the only things
+ * The page's store against the real doors, with `fetch` as the only thing
  * faked: the ticket header the two halves now share, what a refusal and a stopped server come to,
  * the save's conflict, and whether the watch says it is attached.
  */
 
 const realFetch = globalThis.fetch
-const realSource = globalThis.EventSource
 const EPIC = 'modes-are-modules'
 let dir = ''
 let down = false
@@ -73,7 +73,6 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = realFetch
-  globalThis.EventSource = realSource
   document.getElementById('ticket')?.remove()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -126,10 +125,11 @@ describe('a write', () => {
 })
 
 describe('a read', () => {
-  test('of the questions carries no ticket and is answered without the key', async () => {
+  test('of the questions carries the page’s ticket and is still answered without the key', async () => {
     added()
     const opened = await openEpic(dir, EPIC)
-    expect(carried).toEqual([{ method: 'GET', path: '/api/questions', ticket: null, keepalive: false }])
+    /* A read carries the ticket since protocol 2.152.0; this answer holds no key either way. */
+    expect(carried).toEqual([{ method: 'GET', path: '/api/questions', ticket: TICKET, keepalive: false }])
     expect('error' in opened ? null : opened.questions).toHaveLength(1)
     expect(JSON.stringify(opened)).not.toContain('only half a host reads.')
     expect('error' in opened ? null : opened.questions[0]?.answer).toBeNull()
@@ -208,56 +208,65 @@ describe('the editor’s doors', () => {
 })
 
 describe('the watch', () => {
-  /** An `EventSource` a test drives by hand. */
-  class Line {
-    static made: Line[] = []
-    readyState = 0
-    onopen: (() => void) | null = null
-    onmessage: ((message: { data: string }) => void) | null = null
-    onerror: (() => void) | null = null
-    closed = false
-    constructor(public url: string) {
-      Line.made.push(this)
-    }
-    close() {
-      this.closed = true
-      this.readyState = 2
-    }
-  }
+  /** A stream a test drives by hand: what the page asked with, and the server's end of it. */
+  type Line = { url: string; ticket: string | null; send: (text: string) => void; end: () => void; aborted: () => boolean }
+  let lines: Line[] = []
+  const encoder = new TextEncoder()
+  const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
 
   beforeEach(() => {
-    Line.made = []
-    globalThis.EventSource = Line as unknown as typeof EventSource
+    lines = []
+    streams.byHand = (url, init) => {
+      if (!url.startsWith('/api/watch')) return null
+      let controller: ReadableStreamDefaultController<Uint8Array> | null = null
+      const body = new ReadableStream<Uint8Array>({ start: (given) => void (controller = given) })
+      lines.push({
+        url,
+        ticket: headerOf(init, 'x-module-ticket'),
+        send: (text) => controller?.enqueue(encoder.encode(text)),
+        end: () => controller?.close(),
+        aborted: () => init.signal?.aborted === true,
+      })
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+  })
+  afterEach(() => {
+    streams.byHand = null
   })
 
-  test('carries the ticket in the address, says attached and not attached, and hands over each change', () => {
+  test('carries the ticket in the address and in its header, says attached and not attached, and hands over each change', async () => {
     const said: string[] = []
     const heard: unknown[] = []
     const stop = files.watch(dir, (change) => heard.push(change), (attachment) => said.push(attachment))
-    const line = Line.made[0]!
+    expect(said).toEqual(['connecting'])
+    await settle()
+    const line = lines[0]!
     const at = new URL(line.url, 'http://127.0.0.1')
     expect(at.pathname).toBe('/api/watch')
     expect(at.searchParams.get('project')).toBe(dir)
+    /* The door reads the address's; the protocol's stream also sends the header (2.152.0). */
     expect(at.searchParams.get('ticket')).toBe(TICKET)
-    expect(said).toEqual(['connecting'])
-
-    line.readyState = 1
-    line.onopen?.()
+    expect(line.ticket).toBe(TICKET)
     expect(said).toEqual(['connecting', 'attached'])
-    line.onmessage?.({ data: JSON.stringify({ epic: EPIC, version: 'v2' }) })
-    line.onmessage?.({ data: 'not json' })
-    line.onmessage?.({ data: JSON.stringify({ nothing: 'of ours' }) })
+
+    /* A short reconnection time, so the line comes back within the test. */
+    line.send('retry: 50\n\n')
+    line.send(`data: ${JSON.stringify({ epic: EPIC, version: 'v2' })}\n\n`)
+    line.send('data: not json\n\n')
+    line.send(`data: ${JSON.stringify({ nothing: 'of ours' })}\n\n`)
+    await settle()
     expect(heard).toEqual([{ epic: EPIC, version: 'v2' }])
 
     /* The server went away: said out loud, where this used to be silent. */
-    line.readyState = 0
-    line.onerror?.()
+    line.end()
+    await settle()
     expect(said.at(-1)).toBe('detached')
-    line.readyState = 1
-    line.onopen?.()
+    /* The stream opens again by itself after the reconnection time, and says so. */
+    await settle(120)
+    expect(lines).toHaveLength(2)
     expect(said.at(-1)).toBe('attached')
 
     stop()
-    expect(line.closed).toBe(true)
+    expect(lines[1]!.aborted()).toBe(true)
   })
 })

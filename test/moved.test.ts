@@ -120,7 +120,7 @@ describe('a project whose folder moved', () => {
     host.up = false
     const { texts, isError } = await add(OLD)
     expect(isError).toBe(true)
-    expect(texts[0]).toBe(DOOR_PROJECT_SAYS.notProject(OLD))
+    expect(texts[0]).toBe(DOOR_PROJECT_SAYS.noHost(OLD) /* 2.167.0: no host answering is said as such */)
     expect(existsSync(join(OLD, KEHIKOT_DIR))).toBe(false)
 
     const page = await answer('POST', '/api/quiz', nothing, { project: OLD, epic: 'thesis', text: '## q\n' }, TICKET)

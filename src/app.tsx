@@ -93,7 +93,7 @@ export function App() {
     )
   }, [])
 
-  const { where, epic, projectPath, project, passage, chosen, containers, parts: epicParts, resize, filters, point, show: tell, changed, header, footer, drawsFooter, press, pressed, keeps, ready, loading, agent } = useKehikot(
+  const { where, epic, projectPath, project, passage, chosen, containers, parts: epicParts, resize, filters, point, show: tell, changed, header, footer, drawsFooter, press, fallback, keeps, ready, loading, agent } = useKehikot(
     ID,
     onGoto,
   )
@@ -791,8 +791,8 @@ export function App() {
         footer={footed ? footer : undefined}
         press={press}
         keeps={keeps}
-        /* Drawn by the page itself where nobody frames it, or no host has pressed one of these items yet. */
-        fallback={where !== 'hosted' || !pressed}
+        /* Drawn by the page itself where no host draws the header (the protocol's one rule). */
+        fallback={fallback}
         onDone={() => {
           setEditing(false)
           void refresh()

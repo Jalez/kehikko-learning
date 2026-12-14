@@ -262,7 +262,8 @@ export const files: Files = {
     return answered(worded(await ask<{ file: QuizFile }>('/api/undo', { body: { project, epic, id } }))).file
   },
   watch(project, onChange, onAttachment) {
-    /* An EventSource cannot carry a header, so the ticket rides in the address. `follow`
+    /* The watch door reads the ticket in the address, so it rides there (the protocol's stream
+       also sends it as a header since 2.152.0). `follow`
        reconnects when the line drops and says so meanwhile; `probe` asks `/healthz` each time it
        does, so a stream a restarted server refuses is told apart from a server that has stopped. */
     return follow<QuizChange>(
