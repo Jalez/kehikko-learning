@@ -150,6 +150,8 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-right: var(--right);
   --color-wrong: var(--wrong);
+  /* What the protocol's components call destructive (an armed or failed run) is this page's wrong. */
+  --color-destructive: var(--wrong);
   --color-unasked: var(--unasked);
   --color-quote: var(--quote);
   --color-pointed: var(--pointed);

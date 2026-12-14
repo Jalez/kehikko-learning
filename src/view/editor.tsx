@@ -7,7 +7,7 @@ import { placeOf } from './place.ts'
 import { MarkdownEditor, type Editor } from '@/view/markdown-editor.tsx'
 import { useQuiz } from '@/view/use-quiz.ts'
 import { Button } from '@/components/ui/button.tsx'
-import { HeaderFallback } from '@/view/header-fallback.tsx'
+import { HeaderFallback, type HeaderFallbackHost } from 'kehikot-module-protocol/client/header-fallback'
 import { editorFooter } from '@/view/footer.ts'
 import { headerOf } from '@/view/header.ts'
 import type { FooterItemInput, HeaderItemInput } from 'kehikot-module-protocol'
@@ -15,6 +15,9 @@ import type { PressHandler } from '@/wire/use-kehikot.ts'
 import { useKeeps } from '@/wire/keeps.ts'
 
 import { parseQuiz, quizProblems } from '../../quiz/format.ts'
+
+/* Whether the page draws its own header control is decided by whoever opens the editor (`fallback`, by the protocol's rule): here it is drawn. */
+const DECIDED: HeaderFallbackHost = { where: 'unhosted' }
 
 /**
  * An epic's questions, open as the Markdown they are: the source beside what
@@ -252,7 +255,7 @@ export function QuizEditor({
       <span data-save={doc.state} role="status" className="sr-only">
         {said}
       </span>
-      {fallback ? <HeaderFallback items={items} onPress={onPress} className="absolute top-0 right-0" /> : null}
+      {fallback ? <HeaderFallback host={DECIDED} items={items} onPress={onPress} className="absolute top-0 right-0" /> : null}
       {doc.state === 'failed' && !footer ? (
         <p role="alert" className="min-w-0 pr-6 text-[0.65rem] leading-4 text-wrong [overflow-wrap:anywhere]" title={file ?? undefined}>
           {said}

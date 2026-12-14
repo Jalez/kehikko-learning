@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { useCallback, useMemo, useRef, type MutableRefObject } from 'react'
 
 import type { EpicPart, FilterChoice, FilterGroup, FooterItemInput, HeaderItemInput, Passage } from 'kehikot-module-protocol'
 import type { HostEvents } from 'kehikot-module-protocol/client'
 import { useHost, type Host, type KeepsFor } from 'kehikot-module-protocol/client/react'
+import { headerFallbackShows } from 'kehikot-module-protocol/client/header-fallback'
 
 import { quizKeyOf } from '../../quiz/key.ts'
 
@@ -130,8 +131,8 @@ export interface Kehikot {
   footer: (items: FooterItemInput[]) => void
   /** Where the open editor puts what takes a press. The host's presses reach it through here. */
   press: MutableRefObject<PressHandler>
-  /** A host has pressed a header item, now or on an earlier load: it draws the header, and the page need not. */
-  pressed: boolean
+  /** Whether the page draws its own header control: no host draws the header (the protocol's one rule, `headerFallbackShows`). */
+  fallback: boolean
   /** This container's kept view, which the host keeps per container and hands back in the greeting. Read with `useKept`. */
   keeps: KeepsFor
   /** Say what this page shows is drawn, so the host lifts its cover (protocol 2.70.0). Once is enough. */
@@ -147,25 +148,6 @@ export type PressHandler = (press: { item: string; value?: string | boolean; pla
 /** With nothing open there is nothing declared, so nothing to press. */
 export const NO_PRESS: PressHandler = () => 'Nothing is open to press that on.'
 
-const DRAWN_KEY = 'kehikot.learning.header-drawn'
-
-/** Whether a host has ever pressed a header item on this page's origin: such a host draws the header. */
-function headerDrawn(): boolean {
-  try {
-    return window.localStorage.getItem(DRAWN_KEY) === 'yes'
-  } catch {
-    return false
-  }
-}
-
-function rememberHeaderDrawn(): void {
-  try {
-    window.localStorage.setItem(DRAWN_KEY, 'yes')
-  } catch {
-    /* It is hidden for this page's life all the same. */
-  }
-}
-
 /**
  * `reloadWhenStale: false`, and it is this module's one departure from the hook's defaults.
  *
@@ -178,16 +160,11 @@ function rememberHeaderDrawn(): void {
  */
 export function useKehikot(id: string, onGoto: GotoHandler): Kehikot {
   const press = useRef<PressHandler>(NO_PRESS)
-  const [pressed, setPressed] = useState(headerDrawn)
   const host = useHost(
     id,
     {
       onGoto,
-      onPress: (pressing) => {
-        rememberHeaderDrawn()
-        setPressed(true)
-        return press.current(pressing)
-      },
+      onPress: (pressing) => press.current(pressing),
     },
     {
       reloadWhenStale: false,
@@ -221,10 +198,11 @@ export function useKehikot(id: string, onGoto: GotoHandler): Kehikot {
 
   const { where, projectPath, project, passage, chosen, parts, resize, filters, point, header, footer, drawsFooter, kept, read, remember, ready, loading } = host
   const epic = quizKeyOf(host.context, host.epic)
+  const fallback = headerFallbackShows(host)
   const keeps = useMemo<KeepsFor>(() => ({ kept, read, remember }), [kept, read, remember])
   return useMemo(
-    () => ({ where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, press, pressed, keeps, ready, loading }),
-    [where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, pressed, keeps, ready, loading],
+    () => ({ where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, press, fallback, keeps, ready, loading }),
+    [where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, fallback, keeps, ready, loading],
   )
 }
 
