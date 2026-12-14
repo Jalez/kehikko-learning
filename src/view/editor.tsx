@@ -7,7 +7,7 @@ import { placeOf } from './place.ts'
 import { MarkdownEditor, type Editor } from '@/view/markdown-editor.tsx'
 import { useQuiz } from '@/view/use-quiz.ts'
 import { Button } from '@/components/ui/button.tsx'
-import { HeaderFallback } from '@/view/header-fallback.tsx'
+import { HeaderFallback, type HeaderFallbackHost } from 'kehikot-module-protocol/client/header-fallback'
 import { editorFooter } from '@/view/footer.ts'
 import { headerOf } from '@/view/header.ts'
 import type { FooterItemInput, HeaderItemInput } from 'kehikot-module-protocol'
@@ -61,6 +61,9 @@ import { parseQuiz, quizProblems } from '../../quiz/format.ts'
  * is when a person can still act on it: copy what you typed. Where nothing
  * reloads the page for it, the second sentence below stands with its press.
  */
+/* Whether the page draws its own header control is decided by whoever opens the editor (`fallback`, by the protocol's rule): here it is drawn. */
+const DECIDED: HeaderFallbackHost = { where: 'unhosted' }
+
 export function QuizEditor({
   files,
   project,
@@ -252,7 +255,7 @@ export function QuizEditor({
       <span data-save={doc.state} role="status" className="sr-only">
         {said}
       </span>
-      {fallback ? <HeaderFallback items={items} onPress={onPress} className="absolute top-0 right-0" /> : null}
+      {fallback ? <HeaderFallback host={DECIDED} items={items} onPress={onPress} className="absolute top-0 right-0" /> : null}
       {doc.state === 'failed' && !footer ? (
         <p role="alert" className="min-w-0 pr-6 text-[0.65rem] leading-4 text-wrong [overflow-wrap:anywhere]" title={file ?? undefined}>
           {said}
