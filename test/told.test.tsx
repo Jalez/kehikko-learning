@@ -9,7 +9,7 @@ import { mailbox, resetServerStanding } from 'kehikot-module-protocol/client'
 import { answerAt as door } from '../doors.ts'
 import { stopWatching } from '../quiz/news.ts'
 import { App } from '../src/app.tsx'
-import { DoorSource } from './events.ts'
+import { DoorStream } from './events.ts'
 
 /**
  * The question list is told, and never asks on a clock: the whole page against the real doors, with
@@ -36,7 +36,7 @@ beforeEach(() => {
   resetServerStanding()
   mailbox.forget?.()
   reads = 0
-  DoorSource.opened = []
+  DoorStream.opened = []
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'learning-told-')))
   writeFileSync(join(dir, 'methods.tex'), 'The methods chapter measured satisfaction first and confidence second.')
   addQuiz('What did the methods chapter measure first?')
@@ -89,7 +89,7 @@ describe('the questions are told, never asked for on a clock', () => {
     expect(armed).toEqual([])
     expect(screen.getAllByText('What did the methods chapter measure first?').length).toBeGreaterThan(0)
     expect(reads).toBe(1)
-    const line = DoorSource.opened.find((one) => one.url.startsWith('/api/questions/events'))
+    const line = DoorStream.opened.find((one) => one.url.startsWith('/api/questions/events'))
     expect(new URL(line!.url, 'http://127.0.0.1').searchParams.get('project')).toBe(dir)
 
     /* Nothing changes for a while: nothing is asked. */
