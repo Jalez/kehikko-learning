@@ -1,5 +1,7 @@
-import { linesOf } from 'kehikot-module-protocol'
+import { linesOf, type ContextAgent } from 'kehikot-module-protocol'
 import { useState } from 'react'
+
+import { NothingAsked } from '@/view/nowhere.tsx'
 
 import type { Asked } from '@/store/ask.ts'
 import type { Ladder, Part, Room } from '@/view/room.ts'
@@ -541,7 +543,10 @@ export function QuizView({
   part = 'options',
   onPart = () => {},
   footed = false,
+  agent = null,
 }: {
+  /** The kehikko's agent (`context.agent`): the empty screen's command is spelled as it runs skills. */
+  agent?: ContextAgent | null
   epic: string
   /**
    * The Markdown file these questions are, relative to the project. Named so a
@@ -614,21 +619,24 @@ export function QuizView({
             {empty}
           </p>
         ) : (
-          <p className="text-[0.7rem] leading-4 text-muted-foreground">
-            Nothing has been asked about this paper yet. An agent writes the questions, with <code>add_quiz</code>
-            {file ? (
-              <>
-                {' '}
-                — or type them into <code className="[overflow-wrap:anywhere]">{file}</code>
-              </>
-            ) : null}
-            .{' '}
-            {onEdit ? (
-              <button type="button" data-edit="empty" onClick={() => onEdit()} className="underline underline-offset-2 hover:text-foreground">
-                Write them here
-              </button>
-            ) : null}
-          </p>
+          <>
+            <NothingAsked agent={agent}>Nothing has been asked about this paper yet. An agent writes the questions from a chapter:</NothingAsked>
+            <p className="text-[0.7rem] leading-4 text-muted-foreground">
+              Or type them in yourself
+              {file ? (
+                <>
+                  {' '}
+                  — into <code className="[overflow-wrap:anywhere]">{file}</code>
+                </>
+              ) : null}
+              .{' '}
+              {onEdit ? (
+                <button type="button" data-edit="empty" onClick={() => onEdit()} className="underline underline-offset-2 hover:text-foreground">
+                  Write them here
+                </button>
+              ) : null}
+            </p>
+          </>
         )}
       </section>
     )

@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, type MutableRefObject } from 'react'
 
-import type { EpicPart, FilterChoice, FilterGroup, FooterItemInput, HeaderItemInput, Passage } from 'kehikot-module-protocol'
+import type { ContextAgent, EpicPart, FilterChoice, FilterGroup, FooterItemInput, HeaderItemInput, Passage } from 'kehikot-module-protocol'
 import type { HostEvents } from 'kehikot-module-protocol/client'
 import { useHost, type Host, type KeepsFor } from 'kehikot-module-protocol/client/react'
 import { headerFallbackShows } from 'kehikot-module-protocol/client/header-fallback'
@@ -139,6 +139,8 @@ export interface Kehikot {
   ready: () => void
   /** Say the page is reading what a new project or epic asks for (protocol 2.84.0): the host may cover it saying `label`. */
   loading: (label?: string | null) => void
+  /** The kehikko's agent (protocol 2.148.0, `context.agent`): what the empty state names, and how it spells a skill. Null when the host does not say. */
+  agent: ContextAgent | null
 }
 
 export type GotoHandler = NonNullable<HostEvents['onGoto']>
@@ -200,9 +202,12 @@ export function useKehikot(id: string, onGoto: GotoHandler): Kehikot {
   const epic = quizKeyOf(host.context, host.epic)
   const fallback = headerFallbackShows(host)
   const keeps = useMemo<KeepsFor>(() => ({ kept, read, remember }), [kept, read, remember])
+  /* By value: every context is a new object, and an equal agent is no reason to redraw. */
+  const agentSaid = JSON.stringify(host.context?.agent ?? null)
+  const agent = useMemo<ContextAgent | null>(() => JSON.parse(agentSaid) as ContextAgent | null, [agentSaid])
   return useMemo(
-    () => ({ where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, press, fallback, keeps, ready, loading }),
-    [where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, fallback, keeps, ready, loading],
+    () => ({ where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, press, fallback, keeps, ready, loading, agent }),
+    [where, epic, projectPath, project, passage, chosen, containers, parts, resize, filters, point, show, changed, header, footer, drawsFooter, fallback, keeps, ready, loading, agent],
   )
 }
 

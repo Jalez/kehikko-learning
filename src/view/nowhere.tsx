@@ -1,5 +1,21 @@
+import type { ContextAgent } from 'kehikot-module-protocol'
+import { GetStarted } from 'kehikot-module-protocol/client/ui'
+
 import type { Standing } from '@/store/ask.ts'
 import { Badge } from '@/components/ui/badge.tsx'
+import { PAGE_SKILLS } from '../../skills-offered.ts'
+
+/**
+ * No blank module (protocol 2.148.0): with nothing asked yet, the page says what fills it — the skills
+ * marked `starts`, each with the command that runs it in the kehikko's agent — on both empty screens.
+ */
+export function NothingAsked({ agent, children }: { agent: ContextAgent | null; children: string }) {
+  return (
+    <GetStarted manifest={PAGE_SKILLS} agent={agent}>
+      {children}
+    </GetStarted>
+  )
+}
 
 /**
  * The screen for "there is nothing to ask you yet", which is not an error.
@@ -21,7 +37,7 @@ import { Badge } from '@/components/ui/badge.tsx'
  * questions waiting, which is the most useful true thing available and turns a
  * dead end into a signpost.
  */
-export function NoEpic({ project, standings }: { project: string | null; standings: Standing[] }) {
+export function NoEpic({ project, standings, agent = null }: { project: string | null; standings: Standing[]; agent?: ContextAgent | null }) {
   return (
     <section className="flex min-w-0 flex-col gap-1.5">
       <h2 className="text-[0.8rem] font-semibold @sm/container:text-sm">No paper is open</h2>
@@ -51,10 +67,7 @@ export function NoEpic({ project, standings }: { project: string | null; standin
           </ul>
         </>
       ) : (
-        <p className="text-[0.65rem] leading-4 text-muted-foreground">
-          No questions have been written in this project yet. An agent that has just read a chapter writes them with{' '}
-          <code>add_quiz</code>.
-        </p>
+        <NothingAsked agent={agent}>No questions have been written in this project yet. An agent writes them from a chapter:</NothingAsked>
       )}
     </section>
   )

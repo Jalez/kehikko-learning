@@ -1,7 +1,23 @@
 import { DONE_OUTPUT_SCHEMA, PLACE_PARAM, doneAnswer, doorContext, doorSpaceOf, linesOf, spaceArgument, type DoneState } from 'kehikot-module-protocol'
 import { DOOR_PROJECT_SAYS, askHost, establishBuild, mintTicket, refuseTicket, resolveDoorProject, streams, type Reply, type Stream } from 'kehikot-module-protocol/serve'
 
-import { ID, MANIFEST, VERSION } from './manifest.ts'
+import { manifestSchema, type Manifest } from 'kehikot-module-protocol'
+
+import { ID, MANIFEST as DECLARED, VERSION } from './manifest.ts'
+import { isSkillPath, serveFrom, skillAt, skillDeclarations } from './skills.ts'
+
+/** The manifest as served: the one in manifest.ts with the skills this module offers, for the origin it is on. */
+export const MANIFEST: Manifest = manifestSchema.parse({ ...DECLARED, declares: { ...DECLARED.declares, skills: skillDeclarations() } })
+
+/** The paths `answer` owns, mounted the same way by the dev server and by serve.ts: the doors, and each skill's SKILL.md. */
+export const ours = (path: string): boolean => path === '/healthz' || path === '/mcp' || path.startsWith('/api/') || isSkillPath(path)
+
+/** Say the origin this process really serves on, once it is listening: the skills' text and version follow. */
+export function servingAt(origin: string): void {
+  serveFrom(origin)
+  const skills = MANIFEST.declares?.skills
+  if (skills) skills.splice(0, skills.length, ...skillDeclarations())
+}
 import {
   MAX_EPIC,
   MAX_ID,
@@ -882,6 +898,10 @@ export function answerAt(
     return ok({ ok: true, id: ID, version: VERSION })
   }
 
+  /* Each skill's SKILL.md, with this module's real origin filled in (protocol 2.5.0). */
+  const skill = method === 'GET' ? skillAt(path) : null
+  if (skill) return { status: 200, body: null, raw: { bytes: skill.text, type: 'text/markdown; charset=utf-8' } }
+
   if (path === '/mcp') {
     if (method !== 'POST') return bad('the MCP door takes POST', 405)
     if (!body || typeof body.method !== 'string') {
@@ -1162,5 +1182,3 @@ function addToAnswer(reply: Reply | null, line: string): void {
   const result = (reply?.body as { result?: { content?: { type: string; text: string }[] } } | null)?.result
   if (result?.content) result.content.push({ type: 'text', text: line })
 }
-
-export { MANIFEST }
