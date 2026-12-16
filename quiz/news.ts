@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 
 import { events, publish, resolveDoorProject, watching } from 'kehikot-module-protocol/serve'
 
-import { isTreeFolder, newsFolder, newsFolderOf, ours, rootOf } from '../store.ts'
+import { isTreeFolder, newsFolder, newsFolderOf, ours, rootOf } from '../folders.ts'
 
 /**
  * Telling the reading page that a project's questions changed, over one held stream: the page never
