@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
@@ -141,28 +142,44 @@ const later = async (files: Files, onDone = () => {}) => {
 }
 
 describe('typing', () => {
-  test('saves what was typed, against the version last seen, as one sitting', async () => {
-    const { state, files } = fake()
-    const { area, container } = await open(files)
-    type(area, `${TEXT}\n## A second`)
-    await saved(container)
-    type(area, `${TEXT}\n## A second question`)
-    await saved(container)
-    expect(state.disk).toBe(`${TEXT}\n## A second question`)
-    expect(state.saves.map((one) => one.base)).toEqual(['v1', 'v2'])
-    expect(new Set(state.saves.map((one) => one.session)).size).toBe(1)
-    expect(state.saves[0]?.session).toBeTruthy()
-  })
+  journey('UC-LEARNING-10',
+    ["Given the editor has loaded the file", async () => {
+      const { state, files } = fake()
+      const { area, container } = await open(files)
+      return { state, area, container }
+    }],
+    ["When I type in two bursts", async ({ state, area, container }) => {
+      type(area, `${TEXT}\n## A second`)
+      await saved(container)
+      type(area, `${TEXT}\n## A second question`)
+      await saved(container)
+      return state
+    }],
+    ["Then both revisions save in the same sitting", async (state) => {
+      expect(state.disk).toBe(`${TEXT}\n## A second question`)
+      expect(state.saves.map((one) => one.base)).toEqual(['v1', 'v2'])
+      expect(new Set(state.saves.map((one) => one.session)).size).toBe(1)
+      expect(state.saves[0]?.session).toBeTruthy()
+    }],
+  )
 
-  test('something wrong is saved as typed, and said beside the editor in the sentences the tools use', async () => {
-    const { state, files } = fake()
-    const { area, container } = await open(files)
-    expect(container.querySelector('[data-problems]')).toBeNull()
-    type(area, TEXT.replace('- [x] the manifest', '- the manifest'))
-    await saved(container)
-    expect(state.disk).toContain('- the manifest')
-    expect(container.querySelector('[data-problems]')?.textContent).toContain('has no option ticked, so it is not asked')
-  })
+  journey('UC-LEARNING-11',
+    ["Given a valid question is open", async () => {
+      const { state, files } = fake()
+      const { area, container } = await open(files)
+      expect(container.querySelector('[data-problems]')).toBeNull()
+      return { state, area, container }
+    }],
+    ["When I remove its answer tick", async ({ state, area, container }) => {
+      type(area, TEXT.replace('- [x] the manifest', '- the manifest'))
+      await saved(container)
+      return { state, container }
+    }],
+    ["Then the editor preserves the draft and explains the missing tick", async ({ state, container }) => {
+      expect(state.disk).toContain('- the manifest')
+      expect(container.querySelector('[data-problems]')?.textContent).toContain('has no option ticked, so it is not asked')
+    }],
+  )
 
   test('Done saves what is still waiting before it leaves', async () => {
     const { state, files } = fake()
@@ -326,13 +343,21 @@ describe('a save refused because the file moved', () => {
     expect(state.disk).toBe('what an agent wrote meanwhile\n')
   })
 
-  test('“Keep mine” writes them, against the version that is there now', async () => {
-    const { state, container } = await moved()
-    await act(async () => fireEvent.click(screen.getByText('Keep mine')))
-    await saved(container)
-    expect(state.disk).toBe('what I typed\n')
-    expect(state.saves.at(-1)?.base).toBe('v2')
-  })
+  journey('UC-LEARNING-21',
+    ["Given a writer changed the quiz on disk", async () => {
+      const { state, container } = await moved()
+      return { state, container }
+    }],
+    ["When I choose Keep mine", async ({ state, container }) => {
+      await act(async () => fireEvent.click(screen.getByText('Keep mine')))
+      return { state, container }
+    }],
+    ["Then my draft saves against the newer revision", async ({ state, container }) => {
+      await saved(container)
+      expect(state.disk).toBe('what I typed\n')
+      expect(state.saves.at(-1)?.base).toBe('v2')
+    }],
+  )
 })
 
 describe('the history', () => {

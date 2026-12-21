@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -176,3 +177,16 @@ describe('what the move will not do', () => {
     expect(readFileSync(join(folder, 'questions.json'), 'utf8')).toBe('{ "questions": [')
   })
 })
+
+journey('UC-LEARNING-28',
+  ["Given a project has the original questions file", async () => {
+    expect(readFileSync(join(folder, 'questions.json'), 'utf8')).toBe(raw)
+  }],
+  ["When I open the same quiz twice", async () => {
+    return [forEpic(project, 'thesis'), forEpic(project, 'thesis')]
+  }],
+  ["Then the questions appear only once and the original file is preserved", async (reads) => {
+    for (const quiz of reads) expect(quiz.questions.map(q => q.id)).toEqual(['b13a66fc', '6a485eae', '0c0ffee0'])
+    expect(readFileSync(join(folder, 'questions.migrated.json'), 'utf8')).toBe(raw)
+  }],
+)

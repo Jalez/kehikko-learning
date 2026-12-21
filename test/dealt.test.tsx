@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { journey } from '../behaviour/journey.ts'
+import { afterEach, beforeEach, describe, expect } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -96,42 +97,50 @@ const press = async (words: string) => {
 const drawn = () => [...document.querySelectorAll('[data-question] button')].map((one) => one.textContent ?? '').filter((one) => IN_FILE.some((option) => one.includes(option)))
 
 describe('asked again somewhere else, and pressed here before it reads again', () => {
-  test('the press is refused and said, nothing is recorded, and the next press is the words that were pressed', async () => {
-    render(<App />)
-    await greet()
-    await waitFor(() => expect(screen.getAllByText(ASKED).length).toBeGreaterThan(0))
-    const before = served()
-    const { id } = before.questions[0]!
+  journey('UC-LEARNING-3',
+    ["Given another tab changed the order", async () => {
+      render(<App />)
+      await greet()
+      await waitFor(() => expect(screen.getAllByText(ASKED).length).toBeGreaterThan(0))
+      const before = served()
+      const { id } = before.questions[0]!
 
-    /* The other tab. Dealt again until the option about to be pressed really is somewhere else, so this is the case that matters. */
-    let now = before
-    const place = (one: typeof before) => one.questions[0]!.options.indexOf('Confidence')
-    for (let tries = 0; tries < 40 && place(now) === place(before); tries += 1) {
-      door('POST', '/api/retake', new URLSearchParams(), { project: dir, epic: EPIC }, TICKET)
-      now = served()
-    }
-    expect(now.order).not.toBe(before.order)
-    expect(now.questions[0]!.options).not.toEqual(before.questions[0]!.options)
+      /* The other tab. Dealt again until the option about to be pressed really is somewhere else, so this is the case that matters. */
+      let now = before
+      const place = (one: typeof before) => one.questions[0]!.options.indexOf('Confidence')
+      for (let tries = 0; tries < 40 && place(now) === place(before); tries += 1) {
+        door('POST', '/api/retake', new URLSearchParams(), { project: dir, epic: EPIC }, TICKET)
+        now = served()
+      }
+      expect(now.order).not.toBe(before.order)
+      expect(now.questions[0]!.options).not.toEqual(before.questions[0]!.options)
 
-    /* Pressed here, where this page still draws it: a position that is some other option by now. */
-    const at = before.questions[0]!.options.indexOf('Confidence')
-    expect(now.questions[0]!.options[at]).not.toBe('Confidence')
-    await press('Confidence')
-    expect(posted).toEqual([{ project: dir, epic: EPIC, id, chose: at, order: before.order }])
-    expect(stored()).toEqual({})
-    expect(reported).toEqual([])
-    expect(document.body.textContent).toContain('Nothing was recorded. Look at the options again and choose.')
-    expect(document.documentElement.innerHTML).not.toContain(WHY)
-    /* And it has read again, by itself: the options are where the server has them now. */
-    await waitFor(() => expect(drawn().map((one) => IN_FILE.find((option) => one.includes(option)))).toEqual(now.questions[0]!.options))
-    expect(document.body.textContent).toContain('Nothing was recorded. Look at the options again and choose.')
+      return { before, now, id }
+    }],
+    ["When I press an old option", async ({ before, now, id }) => {
+      /* Pressed here, where this page still draws it: a position that is some other option by now. */
+      const at = before.questions[0]!.options.indexOf('Confidence')
+      expect(now.questions[0]!.options[at]).not.toBe('Confidence')
+      await press('Confidence')
+      return { before, now, id, at }
+    }],
+    ["Then nothing is recorded until I choose again from the refreshed options", async ({ before, now, id, at }) => {
+      expect(posted).toEqual([{ project: dir, epic: EPIC, id, chose: at, order: before.order }])
+      expect(stored()).toEqual({})
+      expect(reported).toEqual([])
+      expect(document.body.textContent).toContain('Nothing was recorded. Look at the options again and choose.')
+      expect(document.documentElement.innerHTML).not.toContain(WHY)
+      /* And it has read again, by itself: the options are where the server has them now. */
+      await waitFor(() => expect(drawn().map((one) => IN_FILE.find((option) => one.includes(option)))).toEqual(now.questions[0]!.options))
+      expect(document.body.textContent).toContain('Nothing was recorded. Look at the options again and choose.')
 
-    /* The same words, pressed again where they are now. */
-    await press('Confidence')
-    expect(posted.at(-1)).toEqual({ project: dir, epic: EPIC, id, chose: now.questions[0]!.options.indexOf('Confidence'), order: now.order })
-    expect(stored()[id]).toMatchObject([{ chose: IN_FILE.indexOf('Confidence'), right: false }])
-    /* Recorded: said once (for every epic: a space's key is no epic slug), so a walk-through waiting on it reads again without a clock. */
-    expect(reported).toEqual([{}])
-    expect(document.body.textContent).not.toContain('Look at the options again')
-  })
+      /* The same words, pressed again where they are now. */
+      await press('Confidence')
+      expect(posted.at(-1)).toEqual({ project: dir, epic: EPIC, id, chose: now.questions[0]!.options.indexOf('Confidence'), order: now.order })
+      expect(stored()[id]).toMatchObject([{ chose: IN_FILE.indexOf('Confidence'), right: false }])
+      /* Recorded: said once (for every epic: a space's key is no epic slug), so a walk-through waiting on it reads again without a clock. */
+      expect(reported).toEqual([{}])
+      expect(document.body.textContent).not.toContain('Look at the options again')
+    }],
+  )
 })

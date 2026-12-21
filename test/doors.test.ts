@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -147,46 +148,62 @@ describe('the MCP door', () => {
     expect(tools.map((t) => t.name).sort()).toEqual(['add_quiz', 'drop_quiz', 'list_proposals', 'propose_change', 'quiz_state', 'quizzes', 'read_proposal', 'reword_quiz', 'withdraw_proposal'])
   })
 
-  test('an agent proposes a change to the questions; the person accepts it, and it is written through the undo trail', () => {
-    added()
-    const file = join(A, KEHIKOT_DIR, 'learning', 'modes-are-modules.md')
-    const before = readFileSync(file, 'utf8')
-    const filed = tool('propose_change', { project: A, epic: 'modes-are-modules', find: 'What does a manifest settle?', replace: 'What does a manifest decide?', why: 'Decide reads better.', agent: 'claude' })
-    expect(filed.isError).toBe(false)
-    const id = /Filed as (p-[0-9a-f]+)/.exec(filed.text)?.[1] ?? ''
-    expect(id).toBeTruthy()
-    expect(existsSync(join(A, KEHIKOT_DIR, 'learning', 'proposals', 'all.json'))).toBe(true)
-    expect(readFileSync(file, 'utf8')).toBe(before)
+  journey('UC-LEARNING-17',
+    ["Given an agent has proposed a revision without changing the file", async () => {
+      added()
+      const file = join(A, KEHIKOT_DIR, 'learning', 'modes-are-modules.md')
+      const before = readFileSync(file, 'utf8')
+      const filed = tool('propose_change', { project: A, epic: 'modes-are-modules', find: 'What does a manifest settle?', replace: 'What does a manifest decide?', why: 'Decide reads better.', agent: 'claude' })
+      expect(filed.isError).toBe(false)
+      const id = /Filed as (p-[0-9a-f]+)/.exec(filed.text)?.[1] ?? ''
+      expect(id).toBeTruthy()
+      expect(existsSync(join(A, KEHIKOT_DIR, 'learning', 'proposals', 'all.json'))).toBe(true)
+      expect(readFileSync(file, 'utf8')).toBe(before)
 
-    const listed = answer('GET', '/api/proposals', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, TICKET)
-    expect((listed?.body as { proposals: { id: string; status: string }[] }).proposals).toEqual([expect.objectContaining({ id, status: 'pending' })])
-    expect(answer('GET', '/api/proposals', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, null)?.status).toBe(403)
-    const counted = answer('GET', '/api/proposals/count', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, TICKET)
-    expect(counted?.body).toEqual({ ok: true, open: 1 })
+      const listed = answer('GET', '/api/proposals', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, TICKET)
+      expect((listed?.body as { proposals: { id: string; status: string }[] }).proposals).toEqual([expect.objectContaining({ id, status: 'pending' })])
+      expect(answer('GET', '/api/proposals', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, null)?.status).toBe(403)
+      const counted = answer('GET', '/api/proposals/count', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, TICKET)
+      expect(counted?.body).toEqual({ ok: true, open: 1 })
 
-    const accepted = answer('POST', '/api/proposal', nothing, { project: A, epic: 'modes-are-modules', id, decision: 'accept' }, TICKET)
-    expect(accepted?.status).toBe(200)
-    expect(readFileSync(file, 'utf8')).toContain('What does a manifest decide?')
-    const trail = answer('GET', '/api/history', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, TICKET)
-    expect((trail?.body as { entries: { summary: string; agent: string }[] }).entries[0]).toMatchObject({ agent: 'person', summary: 'accepted a proposal by claude: Decide reads better.' })
-    expect(tool('list_proposals', { project: A, epic: 'modes-are-modules' }).text).toContain('state: accepted')
-  })
+      return { id, file }
+    }],
+    ["When I accept it", async ({ id, file }) => {
+      const accepted = answer('POST', '/api/proposal', nothing, { project: A, epic: 'modes-are-modules', id, decision: 'accept' }, TICKET)
+      return { accepted, file }
+    }],
+    ["Then the Markdown changes and the decision appears in history", async ({ accepted, file }) => {
+      expect(accepted?.status).toBe(200)
+      expect(readFileSync(file, 'utf8')).toContain('What does a manifest decide?')
+      const trail = answer('GET', '/api/history', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, TICKET)
+      expect((trail?.body as { entries: { summary: string; agent: string }[] }).entries[0]).toMatchObject({ agent: 'person', summary: 'accepted a proposal by claude: Decide reads better.' })
+      expect(tool('list_proposals', { project: A, epic: 'modes-are-modules' }).text).toContain('state: accepted')
+    }],
+  )
 
-  test('declined with a reason the agent reads; stale once the file moved under it', () => {
-    added()
-    const filed = tool('propose_change', { project: A, epic: 'modes-are-modules', find: 'What does a manifest settle?', replace: 'Settled by whom?', why: 'Shorter.' })
-    const id = /Filed as (p-[0-9a-f]+)/.exec(filed.text)?.[1] ?? ''
-    const declined = answer('POST', '/api/proposal', nothing, { project: A, epic: 'modes-are-modules', id, decision: 'decline', reason: 'It loses the point.' }, TICKET)
-    expect(declined?.status).toBe(200)
-    expect(tool('read_proposal', { project: A, epic: 'modes-are-modules', id }).text).toContain('Declined reason: It loses the point.')
+  journey('UC-LEARNING-18',
+    ["Given a proposed rewrite is waiting", async () => {
+      added()
+      const filed = tool('propose_change', { project: A, epic: 'modes-are-modules', find: 'What does a manifest settle?', replace: 'Settled by whom?', why: 'Shorter.' })
+      const id = /Filed as (p-[0-9a-f]+)/.exec(filed.text)?.[1] ?? ''
+      return id
+    }],
+    ["When I decline with a reason", async (id) => {
+      const declined = answer('POST', '/api/proposal', nothing, { project: A, epic: 'modes-are-modules', id, decision: 'decline', reason: 'It loses the point.' }, TICKET)
+      return { id, declined }
+    }],
+    ["Then the agent can read it and later stale revisions cannot be accepted", async ({ id, declined }) => {
+      expect(declined?.status).toBe(200)
+      expect(tool('read_proposal', { project: A, epic: 'modes-are-modules', id }).text).toContain('Declined reason: It loses the point.')
 
-    const again = tool('propose_change', { project: A, epic: 'modes-are-modules', find: 'What does a manifest settle?', replace: 'Settled how?', why: 'Shorter.' })
-    const second = /Filed as (p-[0-9a-f]+)/.exec(again.text)?.[1] ?? ''
-    tool('reword_quiz', { project: A, epic: 'modes-are-modules', id: shown()[0]!.id, question: 'What does a manifest fix?' })
-    const listed = answer('GET', '/api/proposals', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, TICKET)
-    expect((listed?.body as { proposals: { id: string; status: string }[] }).proposals).toEqual([expect.objectContaining({ id: second, status: 'stale' })])
-    expect(answer('POST', '/api/proposal', nothing, { project: A, epic: 'modes-are-modules', id: second, decision: 'accept' }, TICKET)?.status).toBe(409)
-  })
+      const again = tool('propose_change', { project: A, epic: 'modes-are-modules', find: 'What does a manifest settle?', replace: 'Settled how?', why: 'Shorter.' })
+      const second = /Filed as (p-[0-9a-f]+)/.exec(again.text)?.[1] ?? ''
+      tool('reword_quiz', { project: A, epic: 'modes-are-modules', id: shown()[0]!.id, question: 'What does a manifest fix?' })
+      const listed = answer('GET', '/api/proposals', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, TICKET)
+      expect((listed?.body as { proposals: { id: string; status: string }[] }).proposals).toEqual([expect.objectContaining({ id: second, status: 'stale' })])
+      expect(answer('POST', '/api/proposal', nothing, { project: A, epic: 'modes-are-modules', id: second, decision: 'accept' }, TICKET)?.status).toBe(409)
+    }],
+  )
 
   test('there is deliberately no tool that answers a question', () => {
     /* A person answers them. An agent answering its own questions produces a
@@ -465,24 +482,32 @@ describe('quiz_state', () => {
     return { text: result.content[0]?.text ?? '', isError: result.isError === true, said: result.structuredContent, questions: result.structuredContent?.questions ?? [], whole: JSON.stringify(reply?.body) }
   }
 
-  test('says whether one question was answered, by its id, and how the last answer went', () => {
-    const id = added()
-    const before = states({ id })
-    expect(before.isError).toBe(false)
-    expect(before.questions).toEqual([{ id, epic: 'modes-are-modules', state: 'unanswered', right: null, attempts: 0, at: null }])
-    expect(before.text).toContain(`  ${id} unanswered, in modes-are-modules`)
+  journey('UC-LEARNING-16',
+    ["Given the question state is unanswered", async () => {
+      const id = added()
+      const before = states({ id })
+      expect(before.isError).toBe(false)
+      expect(before.questions).toEqual([{ id, epic: 'modes-are-modules', state: 'unanswered', right: null, attempts: 0, at: null }])
+      expect(before.text).toContain(`  ${id} unanswered, in modes-are-modules`)
 
-    press(id, WRONG)
-    const wrong = states({ id })
-    expect(wrong.questions[0]).toMatchObject({ id, state: 'answered', right: false, attempts: 1 })
-    expect(Number.isNaN(Date.parse(wrong.questions[0]?.at ?? ''))).toBe(false)
-    expect(wrong.text).toContain(`  ${id} answered wrong, 1 attempt, last ${wrong.questions[0]?.at}, in modes-are-modules`)
+      return id
+    }],
+    ["When I make a wrong attempt", async (id) => {
+      press(id, WRONG)
+      return id
+    }],
+    ["Then the state reports the attempt and tracks the next correct one", async (id) => {
+      const wrong = states({ id })
+      expect(wrong.questions[0]).toMatchObject({ id, state: 'answered', right: false, attempts: 1 })
+      expect(Number.isNaN(Date.parse(wrong.questions[0]?.at ?? ''))).toBe(false)
+      expect(wrong.text).toContain(`  ${id} answered wrong, 1 attempt, last ${wrong.questions[0]?.at}, in modes-are-modules`)
 
-    press(id, RIGHT)
-    const right = states({ ids: [id], epic: 'modes-are-modules' })
-    expect(right.questions[0]).toMatchObject({ id, state: 'answered', right: true, attempts: 2 })
-    expect(right.text).toContain(`  ${id} answered right, 2 attempts`)
-  })
+      press(id, RIGHT)
+      const right = states({ ids: [id], epic: 'modes-are-modules' })
+      expect(right.questions[0]).toMatchObject({ id, state: 'answered', right: true, attempts: 2 })
+      expect(right.text).toContain(`  ${id} answered right, 2 attempts`)
+    }],
+  )
 
   test('carries no question, no option, no key and no explanation, answered or not', () => {
     const id = added()
@@ -724,13 +749,21 @@ describe('quiz_state', () => {
 })
 
 describe('where the document is', () => {
-  test('add_quiz takes the absolute path the other doors on the canvas hand out, and writes it relative', () => {
-    const id = added({ path: join(A, 'chapters', 'bridge.tex') })
-    const { text } = tool('quizzes', { project: A, epic: 'modes-are-modules' })
-    expect(text).toContain(`${id}`)
-    expect(text).toContain('cites chapters/bridge.tex')
-    expect(text).not.toContain(`cites ${A}`)
-  })
+  journey('UC-LEARNING-13',
+    ["Given the agent adds a question with an absolute source path", async () => {
+      const id = added({ path: join(A, 'chapters', 'bridge.tex') })
+      return id
+    }],
+    ["When the agent lists questions", async (id) => {
+      const { text } = tool('quizzes', { project: A, epic: 'modes-are-modules' })
+      return { id, text }
+    }],
+    ["Then the question cites a project relative file", async ({ id, text }) => {
+      expect(text).toContain(`${id}`)
+      expect(text).toContain('cites chapters/bridge.tex')
+      expect(text).not.toContain(`cites ${A}`)
+    }],
+  )
 
   test('add_quiz refuses a source whose document is not in the project', () => {
     /* A file name relative to the PAPER, handed to a door that reads it
@@ -787,15 +820,23 @@ describe('reword_quiz and drop_quiz', () => {
     }
   })
 
-  test('a reword keeps the id and every answer', () => {
-    const id = added()
-    press(id, RIGHT)
-    const { text, isError } = tool('reword_quiz', { project: A, id, question: 'A sharper question' })
-    expect(isError).toBe(false)
-    expect(text).toContain(`Question ${id} reworded`)
-    expect(text).toContain('A sharper question')
-    expect(text).toContain('was right')
-  })
+  journey('UC-LEARNING-14',
+    ["Given I already answered correctly", async () => {
+      const id = added()
+      press(id, RIGHT)
+      return id
+    }],
+    ["When the agent rewords the question", async (id) => {
+      const { text, isError } = tool('reword_quiz', { project: A, id, question: 'A sharper question' })
+      return { id, text, isError }
+    }],
+    ["Then its identity and the result remain", async ({ id, text, isError }) => {
+      expect(isError).toBe(false)
+      expect(text).toContain(`Question ${id} reworded`)
+      expect(text).toContain('A sharper question')
+      expect(text).toContain('was right')
+    }],
+  )
 
   test('a reword with options that are not an array is refused', () => {
     const id = added()
@@ -829,13 +870,21 @@ describe('reword_quiz and drop_quiz', () => {
     expect(tool('quizzes', { project: A, epic: 'modes-are-modules' }).text).toContain('cites chapters/bridge.tex')
   })
 
-  test('a drop says how many answers went with it', () => {
-    const id = added()
-    answer('POST', '/api/answer', nothing, { project: A, epic: 'modes-are-modules', id, chose: 0, order: dealt() }, TICKET)
-    const { text, isError } = tool('drop_quiz', { project: A, id })
-    expect(isError).toBe(false)
-    expect(text).toContain('1 answer')
-  })
+  journey('UC-LEARNING-15',
+    ["Given a question has one answer", async () => {
+      const id = added()
+      answer('POST', '/api/answer', nothing, { project: A, epic: 'modes-are-modules', id, chose: 0, order: dealt() }, TICKET)
+      return id
+    }],
+    ["When the agent removes it", async (id) => {
+      const { text, isError } = tool('drop_quiz', { project: A, id })
+      return { text, isError }
+    }],
+    ["Then the result reports one lost answer", async ({ text, isError }) => {
+      expect(isError).toBe(false)
+      expect(text).toContain('1 answer')
+    }],
+  )
 
   test('a question in another project is not addressable', () => {
     const id = added({ project: A })
@@ -857,22 +906,29 @@ describe('/api/questions', () => {
     expect((reply?.body as { error: string }).error).toContain('will not guess')
   })
 
-  test('DOES NOT CARRY THE KEY for a question nobody has answered', () => {
-    /* The assertion this whole module is built around. */
-    added()
-    const reply = answer('GET', '/api/questions', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, null)
-    const body = reply?.body as { questions: { answer: number | null; why: string | null; options: string[] }[] }
-    expect(body.questions).toHaveLength(1)
-    expect(body.questions[0]?.answer).toBeNull()
-    expect(body.questions[0]?.why).toBeNull()
-    /* And nothing else is missing — this is a projection, not a stub. */
-    expect(body.questions[0]?.options).toHaveLength(3)
+  journey('UC-LEARNING-1',
+    ["Given a question has no attempts", async () => {
+      /* The assertion this whole module is built around. */
+      added()
+    }],
+    ["When I request the quiz", async () => {
+      const reply = answer('GET', '/api/questions', new URLSearchParams({ project: A, epic: 'modes-are-modules' }), null, null)
+      return reply
+    }],
+    ["Then all options arrive without a key or explanation", async (reply) => {
+      const body = reply?.body as { questions: { answer: number | null; why: string | null; options: string[] }[] }
+      expect(body.questions).toHaveLength(1)
+      expect(body.questions[0]?.answer).toBeNull()
+      expect(body.questions[0]?.why).toBeNull()
+      /* And nothing else is missing — this is a projection, not a stub. */
+      expect(body.questions[0]?.options).toHaveLength(3)
 
-    /* Not anywhere else in the document either, under any name. */
-    const serialised = JSON.stringify(reply?.body)
-    expect(serialised).not.toContain('The manifest is the only half a host reads.')
-    expect(serialised).not.toContain('"answer": 0')
-  })
+      /* Not anywhere else in the document either, under any name. */
+      const serialised = JSON.stringify(reply?.body)
+      expect(serialised).not.toContain('The manifest is the only half a host reads.')
+      expect(serialised).not.toContain('"answer": 0')
+    }],
+  )
 
   test('carries the key once there is an attempt', () => {
     const id = added()
@@ -915,16 +971,24 @@ describe('/api/answer', () => {
     expect((reply?.body as { questions: { attempts: unknown[] }[] }).questions[0]?.attempts).toHaveLength(0)
   })
 
-  test('returns the verdict, the key and the explanation — the one place they cross', () => {
-    const id = added()
-    const body = press(id, WRONG)
-    expect(body.right).toBe(false)
-    expect(body.asked.options[body.answer]).toBe(RIGHT)
-    expect(body.asked.options[body.attempt.chose]).toBe(WRONG)
-    expect(body.why).toBe('The manifest is the only half a host reads.')
-    expect(body.asked.answer).toBe(body.answer)
-    expect(press(id, RIGHT).right).toBe(true)
-  })
+  journey('UC-LEARNING-2',
+    ["Given I have a new question", async () => {
+      const id = added()
+      return id
+    }],
+    ["When I choose an incorrect option", async (id) => {
+      const body = press(id, WRONG)
+      return { id, body }
+    }],
+    ["Then the verdict identifies my choice, the key and the explanation", async ({ id, body }) => {
+      expect(body.right).toBe(false)
+      expect(body.asked.options[body.answer]).toBe(RIGHT)
+      expect(body.asked.options[body.attempt.chose]).toBe(WRONG)
+      expect(body.why).toBe('The manifest is the only half a host reads.')
+      expect(body.asked.answer).toBe(body.answer)
+      expect(press(id, RIGHT).right).toBe(true)
+    }],
+  )
 
   test('an option that does not exist is refused, not scored as wrong', () => {
     const id = added()
@@ -1094,3 +1158,33 @@ describe('the other doors', () => {
     expect(answer('GET', '/app', nothing, null, null)).toBeNull()
   })
 })
+
+journey('UC-LEARNING-22',
+  ["Given a pending question rewrite", async () => {
+    added()
+    const filed = tool('propose_change', { ...good(), find: 'What does a manifest settle?', replace: 'Which choice?', why: 'Shorten.' })
+    const id = /Filed as (p-[0-9a-f]+)/.exec(filed.text)?.[1]
+    expect(id).toBeTruthy()
+    return { project: A, epic: 'modes-are-modules', id, token: /Token: ([0-9a-f]+)/.exec(filed.text)?.[1] }
+  }],
+  ["When the author withdraws the proposal", async (args) => {
+    return tool('withdraw_proposal', args)
+  }],
+  ["Then the proposal is withdrawn and the quiz remains unchanged", async (result) => {
+    expect(result.text).toMatch(/^Withdrew p-/)
+    expect(tool('quizzes', { project: A, epic: 'modes-are-modules' }).text).toContain('What does a manifest settle?')
+  }],
+)
+
+journey('UC-LEARNING-23',
+  ["Given the quiz already has one question", async () => {
+    return added()
+  }],
+  ["When the agent tries to cite missing words", async (id) => {
+    return { id, response: tool('add_quiz', { ...good(), question: 'Where?', quote: 'no such words in this chapter' }) }
+  }],
+  ["Then the original question stands alone", async ({ id, response }) => {
+    expect(response.isError).toBe(true)
+    expect(shown().map(q => q.id)).toEqual([id])
+  }],
+)

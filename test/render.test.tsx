@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
@@ -398,18 +399,26 @@ describe('what folds away when the box is short', () => {
     expect(container.querySelector('[data-unfold="options"]')).toBeNull()
   })
 
-  test('an answered card folds the option that was neither chosen nor the key, behind one press', () => {
-    const { container } = render(
-      <QuestionCard question={answered} onAnswer={() => {}} onPoint={() => {}} pointed={false} busy={false} room={TIGHT} />,
-    )
-    /* Three options, one chosen and one correct, so exactly one is spare. */
-    expect(container.querySelectorAll('button[data-slot="button"]')).toHaveLength(2)
-    expect(container.textContent).not.toContain(answered.options[1])
+  journey('UC-LEARNING-8',
+    ["Given an answered card hides an unused option", async () => {
+      const { container } = render(
+        <QuestionCard question={answered} onAnswer={() => {}} onPoint={() => {}} pointed={false} busy={false} room={TIGHT} />,
+      )
+      /* Three options, one chosen and one correct, so exactly one is spare. */
+      expect(container.querySelectorAll('button[data-slot="button"]')).toHaveLength(2)
+      expect(container.textContent).not.toContain(answered.options[1])
 
-    fireEvent.click(screen.getByText('the option you passed over'))
-    expect(container.querySelectorAll('button[data-slot="button"]')).toHaveLength(3)
-    expect(screen.getByText(answered.options[1] as string)).toBeTruthy()
-  })
+      return container
+    }],
+    ["When I expand the passed over option", async (container) => {
+      fireEvent.click(screen.getByText('the option you passed over'))
+      return container
+    }],
+    ["Then all three options are visible", async (container) => {
+      expect(container.querySelectorAll('button[data-slot="button"]')).toHaveLength(3)
+      expect(screen.getByText(answered.options[1] as string)).toBeTruthy()
+    }],
+  )
 
   test('folding never hides the verdict or the key — those are what was earned', () => {
     const { container } = render(
@@ -827,3 +836,20 @@ describe('with a host that draws the footer', () => {
     expect(before.textContent).toContain('Ask these again')
   })
 })
+
+journey('UC-LEARNING-24',
+  ["Given an unanswered card with a source", async () => {
+    const actions: string[] = []
+    const { container } = render(<QuestionCard question={unanswered} onAnswer={() => actions.push('answer')} onPoint={() => actions.push('point')} pointed={false} busy={false} room={ROOMY} />)
+    return { actions, container }
+  }],
+  ["When I press the passage then an option", async ({ actions, container }) => {
+    fireEvent.click(container.querySelector('[data-passage="button"]')!)
+    expect(actions).toEqual(['point'])
+    fireEvent.click(screen.getByText(unanswered.options[0]!))
+    return actions
+  }],
+  ["Then the option only submits an answer", async (actions) => {
+    expect(actions).toEqual(['point', 'answer'])
+  }],
+)

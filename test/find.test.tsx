@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { cleanup, render } from '@testing-library/react'
 import { FIND_MARK_ATTRIBUTE, pageFind } from 'kehikot-module-protocol/client'
@@ -44,17 +45,25 @@ const marks = (root: Element) => [...root.querySelectorAll(`mark[${FIND_MARK_ATT
 const words = { caseSensitive: false, wholeWord: true }
 
 describe('find in a question', () => {
-  test('marks and counts the matches in the question and its options, and moves between them', () => {
-    const root = card()
-    const search = pageFind(() => {}, { root, visible: () => true, highlights: false })
-    expect(search.run('manifest', words, 'first')).toEqual({ total: 2, current: 1 })
-    expect(marks(root).map((mark) => mark.textContent)).toEqual(['manifest', 'manifest'])
-    expect(search.run('manifest', words, 'next')).toEqual({ total: 2, current: 2 })
-    expect(search.run('manifest', words, 'next')).toEqual({ total: 2, current: 1 })
-    expect(search.run('manifest', words, 'prev')).toEqual({ total: 2, current: 2 })
-    expect(root.querySelectorAll('[data-current]')).toHaveLength(1)
-    search.close()
-  })
+  journey('UC-LEARNING-9',
+    ["Given the question and an option mention manifest", async () => {
+      const root = card()
+      const search = pageFind(() => {}, { root, visible: () => true, highlights: false })
+      return { root, search }
+    }],
+    ["When I search for manifest", async ({ root, search }) => {
+      expect(search.run('manifest', words, 'first')).toEqual({ total: 2, current: 1 })
+      return { root, search }
+    }],
+    ["Then both matches are marked and navigation wraps", async ({ root, search }) => {
+      expect(marks(root).map((mark) => mark.textContent)).toEqual(['manifest', 'manifest'])
+      expect(search.run('manifest', words, 'next')).toEqual({ total: 2, current: 2 })
+      expect(search.run('manifest', words, 'next')).toEqual({ total: 2, current: 1 })
+      expect(search.run('manifest', words, 'prev')).toEqual({ total: 2, current: 2 })
+      expect(root.querySelectorAll('[data-current]')).toHaveLength(1)
+      search.close()
+    }],
+  )
 
   test('close clears every mark and leaves the card as React drew it', () => {
     const root = card()
