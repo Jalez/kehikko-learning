@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -178,18 +179,26 @@ describe('no proposal loses text unseen (protocol 2.115.0)', () => {
     expect((await decide(fresh, (await open(fresh))[0]!.id, { decision: 'accept' }))?.status).toBe(200)
   })
 
-  test('the hunks picked and the person’s own wording are what is written', async () => {
-    const both = begin()
-    await propose(both, LINES, BOTH)
-    const [two] = await open(both)
-    expect((await decide(both, two!.id, { decision: 'accept', hunks: [1], seen: proposalRevision(two!) }))?.status).toBe(200)
-    expect(text(both)).toContain(AGAIN)
-    const own = begin()
-    await propose(own, LINES, REWORDED)
-    const [one] = await open(own)
-    expect((await decide(own, one!.id, { decision: 'accept', final: AGAIN, seen: proposalRevision(one!) }))?.status).toBe(200)
-    expect(text(own)).toContain(AGAIN)
-  })
+  journey('UC-LEARNING-19',
+    ["Given a revision has two changes", async () => {
+      const both = begin()
+      await propose(both, LINES, BOTH)
+      const [two] = await open(both)
+      return { both, two }
+    }],
+    ["When I accept only the second", async ({ both, two }) => {
+      expect((await decide(both, two!.id, { decision: 'accept', hunks: [1], seen: proposalRevision(two!) }))?.status).toBe(200)
+      return both
+    }],
+    ["Then the selected text lands and I can also supply my own wording", async (both) => {
+      expect(text(both)).toContain(AGAIN)
+      const own = begin()
+      await propose(own, LINES, REWORDED)
+      const [one] = await open(own)
+      expect((await decide(own, one!.id, { decision: 'accept', final: AGAIN, seen: proposalRevision(one!) }))?.status).toBe(200)
+      expect(text(own)).toContain(AGAIN)
+    }],
+  )
 
   test('an answer that is neither is refused', async () => {
     const at = begin()

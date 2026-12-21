@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -95,59 +96,82 @@ describe('each space keeps its own questions', () => {
     expect(forEpic(P, 'auth/login/otp', TREE).questions.map((q) => [q.question, q.under])).toEqual([['OTP one', undefined]])
   })
 
-  test('scores roll up: a space adds up its own and everything under it', () => {
-    moveProjectToTree()
-    const otp = add('auth/login/otp', 'OTP one')
-    add('auth', 'Auth one')
-    add('billing', 'Billing one')
-    expect('scored' in score(P, 'auth/login/otp', otp, 0, TREE)).toBe(true)
-    const rows = standings(P, TREE, '/').standings
-    expect(rows.map((row) => [row.epic, row.depth, row.questions, row.answered, row.right])).toEqual([
-      ['/', 0, 3, 1, 1],
-      ['auth', 1, 2, 1, 1],
-      ['auth/login', 2, 1, 1, 1],
-      ['auth/login/otp', 3, 1, 1, 1],
-      ['billing', 1, 1, 0, 0],
-    ])
-    const under = withKeyUnder(P, 'auth', TREE).spaces
-    expect(under.map((one) => [one.key, one.depth, one.total.questions, one.total.right])).toEqual([
-      ['auth', 0, 2, 1],
-      ['auth/login', 1, 1, 1],
-      ['auth/login/otp', 2, 1, 1],
-    ])
-    expect(questionStates(P, 'auth', TREE).states.map((one) => [one.epic, one.state])).toEqual([
-      ['auth', 'unanswered'],
-      ['auth/login/otp', 'answered'],
-    ])
-  })
+  journey('UC-LEARNING-5',
+    ["Given two branches contain questions", async () => {
+      moveProjectToTree()
+      const otp = add('auth/login/otp', 'OTP one')
+      add('auth', 'Auth one')
+      add('billing', 'Billing one')
+      return otp
+    }],
+    ["When I answer a nested question correctly", async (otp) => {
+      expect('scored' in score(P, 'auth/login/otp', otp, 0, TREE)).toBe(true)
+    }],
+    ["Then the score rolls up through its ancestors", async () => {
+      const rows = standings(P, TREE, '/').standings
+      expect(rows.map((row) => [row.epic, row.depth, row.questions, row.answered, row.right])).toEqual([
+        ['/', 0, 3, 1, 1],
+        ['auth', 1, 2, 1, 1],
+        ['auth/login', 2, 1, 1, 1],
+        ['auth/login/otp', 3, 1, 1, 1],
+        ['billing', 1, 1, 0, 0],
+      ])
+      const under = withKeyUnder(P, 'auth', TREE).spaces
+      expect(under.map((one) => [one.key, one.depth, one.total.questions, one.total.right])).toEqual([
+        ['auth', 0, 2, 1],
+        ['auth/login', 1, 1, 1],
+        ['auth/login/otp', 2, 1, 1],
+      ])
+      expect(questionStates(P, 'auth', TREE).states.map((one) => [one.epic, one.state])).toEqual([
+        ['auth', 'unanswered'],
+        ['auth/login/otp', 'answered'],
+      ])
+    }],
+  )
 
-  test('answers and the order are kept in Root, by space; a page answers a sub-space’s question from above', () => {
-    moveProjectToTree()
-    const otp = add('auth/login/otp', 'OTP one')
-    const shown = shownEpic(P, '/', TREE)
-    expect(shown.order).not.toBeNull()
-    const out = scoreShown(P, '/', otp, 0, shown.order!, TREE)
-    expect('scored' in out).toBe(true)
-    const answers = JSON.parse(readFileSync(join(P, '.kehikot', 'modules', 'learning', 'answers.json'), 'utf8'))
-    expect(Object.keys(answers)).toEqual(['auth/login/otp'])
-    expect(Object.keys(JSON.parse(readFileSync(join(P, '.kehikot', 'modules', 'learning', 'order.json'), 'utf8')))).toEqual(['auth/login/otp'])
-    /* A retake of a space is a retake of its subtree. */
-    expect(change({ op: 'retake', project: P, epic: 'auth' }, TREE)).toMatchObject({ ok: true, said: '1 answer forgotten for auth' })
-  })
+  journey('UC-LEARNING-4',
+    ["Given Root shows a nested question", async () => {
+      moveProjectToTree()
+      const otp = add('auth/login/otp', 'OTP one')
+      const shown = shownEpic(P, '/', TREE)
+      expect(shown.order).not.toBeNull()
+      return { otp, shown }
+    }],
+    ["When I answer from Root", async ({ otp, shown }) => {
+      const out = scoreShown(P, '/', otp, 0, shown.order!, TREE)
+      return out
+    }],
+    ["Then the answer belongs to its space and retaking the branch clears it", async (out) => {
+      expect('scored' in out).toBe(true)
+      const answers = JSON.parse(readFileSync(join(P, '.kehikot', 'modules', 'learning', 'answers.json'), 'utf8'))
+      expect(Object.keys(answers)).toEqual(['auth/login/otp'])
+      expect(Object.keys(JSON.parse(readFileSync(join(P, '.kehikot', 'modules', 'learning', 'order.json'), 'utf8')))).toEqual(['auth/login/otp'])
+      /* A retake of a space is a retake of its subtree. */
+      expect(change({ op: 'retake', project: P, epic: 'auth' }, TREE)).toMatchObject({ ok: true, said: '1 answer forgotten for auth' })
+    }],
+  )
 
-  test('the editor reads, writes and undoes a space’s own file at any depth', () => {
-    moveProjectToTree()
-    add('auth/login/otp', 'OTP one')
-    const read = readQuiz(P, 'auth/login/otp', TREE)
-    if (!('file' in read)) throw new Error(read.error)
-    const wrote = writeQuiz(P, 'auth/login/otp', `${read.file.text}\n`, read.file.version, 's1', TREE)
-    expect('file' in wrote).toBe(true)
-    const trail = quizHistory(P, 'auth/login/otp', TREE)
-    if (!('entries' in trail)) throw new Error(trail.error)
-    expect(trail.entries.map((one) => one.epic)).toEqual(['auth/login/otp', 'auth/login/otp'])
-    expect('file' in undoQuiz(P, 'auth/login/otp', trail.entries[0]!.id, TREE)).toBe(true)
-    expect(epicsOf(P, read.file.text.match(/id: (\w+)/)![1]!, TREE)).toEqual(['auth/login/otp'])
-  })
+  journey('UC-LEARNING-12',
+    ["Given I read a nested quiz", async () => {
+      moveProjectToTree()
+      add('auth/login/otp', 'OTP one')
+      const read = readQuiz(P, 'auth/login/otp', TREE)
+      if (!('file' in read)) throw new Error(read.error)
+      return read
+    }],
+    ["When I edit its Markdown", async (read) => {
+      const wrote = writeQuiz(P, 'auth/login/otp', `${read.file.text}\n`, read.file.version, 's1', TREE)
+      return { read, wrote }
+    }],
+    ["Then its history lets me undo the edit in that space", async ({ read, wrote }) => {
+      expect('file' in wrote).toBe(true)
+      const trail = quizHistory(P, 'auth/login/otp', TREE)
+      if (!('entries' in trail)) throw new Error(trail.error)
+      expect(trail.entries.map((one) => one.epic)).toEqual(['auth/login/otp', 'auth/login/otp'])
+      expect('file' in undoQuiz(P, 'auth/login/otp', trail.entries[0]!.id, TREE)).toBe(true)
+      expect(epicsOf(P, read.file.text.match(/id: (\w+)/)![1]!, TREE)).toEqual(['auth/login/otp'])
+    }],
+  )
 
   test('without the tree from the host, or into a space that is not there, nothing is read or written', () => {
     moveProjectToTree()

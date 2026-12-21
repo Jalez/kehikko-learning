@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -92,23 +93,30 @@ const decide = (id: string, decision: 'accept' | 'decline', reason?: string) =>
   answer('POST', '/api/proposal', new URLSearchParams(), { project: A, epic: EPIC, id, decision, ...(reason ? { reason } : {}) }, TICKET)
 
 describe('the follow-up digest', () => {
-  test('answered all: one digest after the quiet while, to the token the proposal came with', () => {
-    const a = propose('What does a manifest settle?', 'What does a manifest decide?')
-    const b = propose('Who owns the repository', 'Who forked the repository')
-    expect(decide(a, 'accept')?.status).toBe(200)
-    expect(clock.waiting()).toBe(0)
-    expect(decide(b, 'decline', 'Ownership is the point.')?.status).toBe(200)
-    expect(told).toEqual([])
-    clock.advance(DIGEST_QUIET_MS - 1)
-    expect(told).toEqual([])
-    clock.advance(1)
-    expect(told).toHaveLength(1)
-    expect(told[0]!.token).toBe(TOKEN)
-    expect(told[0]!.project).toBe(A)
-    expect(told[0]!.body).toBe(
-      `Your 2 proposed changes to ${EPIC} were answered: 1 accepted, 1 declined: "Ownership is the point.". list_proposals shows each one.`,
-    )
-  })
+  journey('UC-LEARNING-20',
+    ["Given two proposals are waiting", async () => {
+      const a = propose('What does a manifest settle?', 'What does a manifest decide?')
+      const b = propose('Who owns the repository', 'Who forked the repository')
+      return { a, b }
+    }],
+    ["When I accept one and decline the other", async ({ a, b }) => {
+      expect(decide(a, 'accept')?.status).toBe(200)
+      expect(clock.waiting()).toBe(0)
+      expect(decide(b, 'decline', 'Ownership is the point.')?.status).toBe(200)
+    }],
+    ["Then the agent receives one summary after the quiet period", async () => {
+      expect(told).toEqual([])
+      clock.advance(DIGEST_QUIET_MS - 1)
+      expect(told).toEqual([])
+      clock.advance(1)
+      expect(told).toHaveLength(1)
+      expect(told[0]!.token).toBe(TOKEN)
+      expect(told[0]!.project).toBe(A)
+      expect(told[0]!.body).toBe(
+        `Your 2 proposed changes to ${EPIC} were answered: 1 accepted, 1 declined: "Ownership is the point.". list_proposals shows each one.`,
+      )
+    }],
+  )
 
   test('no message per decision: one answered of two says nothing while the other is open', () => {
     const a = propose('What does a manifest settle?', 'What does a manifest decide?')

@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -124,17 +125,23 @@ describe('the not-ready moments, each as the one shared cover', () => {
     expect(asked).toEqual([])
   })
 
-  test('hosted with a name and no folder: no project, the same line under it, the host’s theme on <html>', async () => {
-    render(<App />)
-    await greet({ project: 'thesis', projectPath: null })
-    expect(cover()?.getAttribute('data-cover')).toBe('no-project')
-    expect(document.body.textContent).toContain('will not guess')
-    expect(document.documentElement.classList.contains('dark')).toBe(true)
-    await greet({ project: 'thesis', projectPath: null, theme: 'light' })
-    expect(document.documentElement.classList.contains('light')).toBe(true)
-    expect(document.documentElement.classList.contains('dark')).toBe(false)
-    expect(asked).toEqual([])
-  })
+  journey('UC-LEARNING-25',
+    ["Given the quiz page is waiting", async () => {
+      render(<App />)
+    }],
+    ["When the host names a project without a folder", async () => {
+      await greet({ project: 'thesis', projectPath: null })
+    }],
+    ["Then I see a project prompt and no questions are requested", async () => {
+      expect(cover()?.getAttribute('data-cover')).toBe('no-project')
+      expect(document.body.textContent).toContain('will not guess')
+      expect(document.documentElement.classList.contains('dark')).toBe(true)
+      await greet({ project: 'thesis', projectPath: null, theme: 'light' })
+      expect(document.documentElement.classList.contains('light')).toBe(true)
+      expect(document.documentElement.classList.contains('dark')).toBe(false)
+      expect(asked).toEqual([])
+    }],
+  )
 
   test('greeted with a project and an epic: no cover, the question, and no key anywhere in the page', async () => {
     render(<App />)
@@ -149,24 +156,30 @@ describe('the not-ready moments, each as the one shared cover', () => {
     expect(new Set(asked.filter((one) => !one.includes(' /host/')))).toEqual(new Set(['GET /api/questions', 'GET /api/proposals/count']))
   })
 
-  test('its own server not answering says so — where a read used to die uncaught — and Try again asks again', async () => {
-    render(<App />)
-    await greet(here())
-    await waitFor(() => expect(screen.getAllByText('What does a manifest settle?').length).toBeGreaterThan(0))
-    down = true
-    await act(async () => {
-      window.postMessage({ type: 'kehikot.context', protocol: 2, theme: 'dark', ...here(), epic: 'another-epic' }, '*')
-      await new Promise((resolve) => setTimeout(resolve, 60))
-    })
-    expect(cover()?.getAttribute('data-cover')).toBe('down')
-    expect(document.body.textContent).toContain('Quiz’s own server is not answering.')
-    down = false
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-      await new Promise((resolve) => setTimeout(resolve, 60))
-    })
-    expect(cover()).toBeNull()
-  })
+  journey('UC-LEARNING-26',
+    ["Given the server goes away with a quiz open", async () => {
+      render(<App />)
+      await greet(here())
+      await waitFor(() => expect(screen.getAllByText('What does a manifest settle?').length).toBeGreaterThan(0))
+      down = true
+    }],
+    ["When I change epics", async () => {
+      await act(async () => {
+        window.postMessage({ type: 'kehikot.context', protocol: 2, theme: 'dark', ...here(), epic: 'another-epic' }, '*')
+        await new Promise((resolve) => setTimeout(resolve, 60))
+      })
+    }],
+    ["Then the page explains the outage and retry clears the cover", async () => {
+      expect(cover()?.getAttribute('data-cover')).toBe('down')
+      expect(document.body.textContent).toContain('Quiz’s own server is not answering.')
+      down = false
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+        await new Promise((resolve) => setTimeout(resolve, 60))
+      })
+      expect(cover()).toBeNull()
+    }],
+  )
 
   test('what was on screen stays mounted under the cover', async () => {
     const { container } = render(<App />)
@@ -211,30 +224,38 @@ describe('a host that draws the footer', () => {
     return { seen, stop: () => window.removeEventListener('message', hear) }
   }
 
-  test('is told the score in the footer and Edit in the header; the page draws no score, and a press of Edit opens the editor', async () => {
-    const footers = posted('kehikot.footer')
-    const headers = posted('kehikot.header')
-    render(<App />)
-    await act(async () => {
-      window.postMessage({ type: 'kehikot.hello', protocol: 2, session: 's', state: null, header: true, footer: true, context: { theme: 'dark', ...here() } }, '*')
-      await new Promise((resolve) => setTimeout(resolve, 40))
-    })
-    await waitFor(() => expect(screen.getAllByText('What does a manifest settle?').length).toBeGreaterThan(0))
-    type Item = { id: string; kind: string; text?: string }
-    await waitFor(() => expect((footers.seen.at(-1) as Item[] | undefined)?.find((one) => one.id === 'score')?.text).toBe('1 asked · 0 answered · 0 right'))
-    expect((headers.seen.at(-1) as Item[]).map((one) => `${one.kind}:${one.id}`)).toEqual(['run:edit'])
-    expect(document.body.textContent).not.toContain('1 asked')
-    await act(async () => {
-      window.postMessage({ type: 'kehikot.press', protocol: 2, id: 'p1', item: 'edit' }, '*')
-      await new Promise((resolve) => setTimeout(resolve, 80))
-    })
-    await waitFor(() => expect(document.querySelector('[data-editor="open"]')).toBeTruthy())
-    /* The editor's own rows now: Done and History, and the save in the footer. */
-    await waitFor(() => expect((headers.seen.at(-1) as Item[]).map((one) => one.id)).toContain('done'))
-    await waitFor(() => expect((footers.seen.at(-1) as Item[]).map((one) => one.id)).toContain('save'))
-    footers.stop()
-    headers.stop()
-  })
+  journey('UC-LEARNING-27',
+    ["Given a quiz can report its controls", async () => {
+      const footers = posted('kehikot.footer')
+      const headers = posted('kehikot.header')
+      render(<App />)
+      return { footers, headers }
+    }],
+    ["When the host provides a header and footer", async ({ footers, headers }) => {
+      await act(async () => {
+        window.postMessage({ type: 'kehikot.hello', protocol: 2, session: 's', state: null, header: true, footer: true, context: { theme: 'dark', ...here() } }, '*')
+        await new Promise((resolve) => setTimeout(resolve, 40))
+      })
+      return { footers, headers }
+    }],
+    ["Then the footer shows my score and Edit opens the file", async ({ footers, headers }) => {
+      await waitFor(() => expect(screen.getAllByText('What does a manifest settle?').length).toBeGreaterThan(0))
+      type Item = { id: string; kind: string; text?: string }
+      await waitFor(() => expect((footers.seen.at(-1) as Item[] | undefined)?.find((one) => one.id === 'score')?.text).toBe('1 asked · 0 answered · 0 right'))
+      expect((headers.seen.at(-1) as Item[]).map((one) => `${one.kind}:${one.id}`)).toEqual(['run:edit'])
+      expect(document.body.textContent).not.toContain('1 asked')
+      await act(async () => {
+        window.postMessage({ type: 'kehikot.press', protocol: 2, id: 'p1', item: 'edit' }, '*')
+        await new Promise((resolve) => setTimeout(resolve, 80))
+      })
+      await waitFor(() => expect(document.querySelector('[data-editor="open"]')).toBeTruthy())
+      /* The editor's own rows now: Done and History, and the save in the footer. */
+      await waitFor(() => expect((headers.seen.at(-1) as Item[]).map((one) => one.id)).toContain('done'))
+      await waitFor(() => expect((footers.seen.at(-1) as Item[]).map((one) => one.id)).toContain('save'))
+      footers.stop()
+      headers.stop()
+    }],
+  )
 
   test('a host that does not say so is told no footer, and the page draws its score as before', async () => {
     const footers = posted('kehikot.footer')

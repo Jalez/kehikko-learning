@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -116,34 +117,40 @@ const note = () => document.querySelector('[data-empty-note]')?.textContent ?? n
 const announces = () => /outside the|picked part|elsewhere|more questions?\b|not narrowing|stays until/.test(document.body.textContent ?? '') || document.querySelector('[data-scope-note], [data-aim-note]') !== null
 
 describe('the questions follow the ticked parts, whatever the paper beside them last said', () => {
-  test('no part, one, another, two, none: each tick is that part’s questions, and no line counts the rest', async () => {
-    render(<App />)
-    /* Nothing ticked, the paper on a chapter: that chapter, as before. */
-    await say('kehikot.hello', canvas('chapters/3_methods.tex', []))
-    await waitFor(() => expect(drawn()).toEqual({ methods: 2, results: 0 }))
+  journey('UC-LEARNING-6',
+    ["Given the methods chapter is visible", async () => {
+      render(<App />)
+      /* Nothing ticked, the paper on a chapter: that chapter, as before. */
+      await say('kehikot.hello', canvas('chapters/3_methods.tex', []))
+      await waitFor(() => expect(drawn()).toEqual({ methods: 2, results: 0 }))
 
-    await say('kehikot.context', canvas('chapters/3_methods.tex', ['methods']))
-    expect(drawn()).toEqual({ methods: 2, results: 0 })
-    expect([note(), announces()]).toEqual([null, false])
+    }],
+    ["When I select its part", async () => {
+      await say('kehikot.context', canvas('chapters/3_methods.tex', ['methods']))
+    }],
+    ["Then the questions follow my picks as I change them", async () => {
+      expect(drawn()).toEqual({ methods: 2, results: 0 })
+      expect([note(), announces()]).toEqual([null, false])
 
-    /* The tick moves and the paper has not said anything new: a paper somebody else walked to a
-       passage stays quiet until a person touches it. */
-    await say('kehikot.context', canvas('chapters/3_methods.tex', ['results']))
-    expect(drawn()).toEqual({ methods: 0, results: 1 })
-    expect([note(), announces()]).toEqual([null, false])
+      /* The tick moves and the paper has not said anything new: a paper somebody else walked to a
+         passage stays quiet until a person touches it. */
+      await say('kehikot.context', canvas('chapters/3_methods.tex', ['results']))
+      expect(drawn()).toEqual({ methods: 0, results: 1 })
+      expect([note(), announces()]).toEqual([null, false])
 
-    /* Two parts, and a paper showing both names the one file its caret is in. */
-    await say('kehikot.context', canvas('chapters/4_results.tex', ['methods', 'results']))
-    expect(drawn()).toEqual({ methods: 2, results: 1 })
-    expect([note(), announces()]).toEqual([null, false])
+      /* Two parts, and a paper showing both names the one file its caret is in. */
+      await say('kehikot.context', canvas('chapters/4_results.tex', ['methods', 'results']))
+      expect(drawn()).toEqual({ methods: 2, results: 1 })
+      expect([note(), announces()]).toEqual([null, false])
 
-    /* Nothing ticked again: back to what the canvas shows. */
-    await say('kehikot.context', canvas('chapters/4_results.tex', []))
-    expect(drawn()).toEqual({ methods: 0, results: 1 })
+      /* Nothing ticked again: back to what the canvas shows. */
+      await say('kehikot.context', canvas('chapters/4_results.tex', []))
+      expect(drawn()).toEqual({ methods: 0, results: 1 })
 
-    /* And through all of it, nothing that gives an answer away. */
-    expect(document.documentElement.innerHTML).not.toContain(WHY)
-  })
+      /* And through all of it, nothing that gives an answer away. */
+      expect(document.documentElement.innerHTML).not.toContain(WHY)
+    }],
+  )
 
   test('a container somebody picked out still narrows, beside the ticks', async () => {
     render(<App />)
@@ -231,15 +238,22 @@ describe('the reader’s scope beside the picked parts', () => {
     expect(document.documentElement.innerHTML).not.toContain(WHY)
   })
 
-  test('“This passage” on a highlight left in another chapter: the same, in its own words', async () => {
-    render(<App />)
-    const highlight = { from: 4, to: 30, quoted: 'methods chapter measured' }
-    await say('kehikot.hello', scoped('chapters/3_methods.tex', [], 'section', highlight))
-    await waitFor(() => expect(drawn()).toEqual({ methods: 1, results: 0 }))
-    await say('kehikot.context', scoped('chapters/3_methods.tex', ['results'], 'section', highlight))
-    expect(drawn()).toEqual({ methods: 0, results: 1 })
-    expect([note(), announces()]).toEqual([null, false])
-  })
+  journey('UC-LEARNING-7',
+    ["Given a methods highlight limits the quiz to one question", async () => {
+      render(<App />)
+      const highlight = { from: 4, to: 30, quoted: 'methods chapter measured' }
+      await say('kehikot.hello', scoped('chapters/3_methods.tex', [], 'section', highlight))
+      await waitFor(() => expect(drawn()).toEqual({ methods: 1, results: 0 }))
+      return highlight
+    }],
+    ["When I select the results part", async (highlight) => {
+      await say('kehikot.context', scoped('chapters/3_methods.tex', ['results'], 'section', highlight))
+    }],
+    ["Then the results question replaces the passage question", async () => {
+      expect(drawn()).toEqual({ methods: 0, results: 1 })
+      expect([note(), announces()]).toEqual([null, false])
+    }],
+  )
 })
 
 describe('a pick leaves the reader on their question while it is still shown', () => {
